@@ -105,6 +105,9 @@ See the full [bill of materials](docs/bill_of_materials.md) for details.
 
 Connect SDCKA and SDCKB from the controller cable to the XIAO with 10kΩ pull-ups to 3.3V. The controller needs 5V power via a diode OR circuit (USB + boost converter). See [pin mapping](docs/pin_mapping.md) for the complete wiring reference.
 
+SDCKA (red) goes to **D5** and SDCKB (white) goes to **D1**. These are the XIAO's D-pin labels
+from [Seeed's pinout](https://wiki.seeedstudio.com/XIAO_BLE/), not the numbers printed on the back of the board.
+
 > **Meter your cable before you solder.** The colour-to-pin table is the canonical Maple
 > pinout, not a promise about the cable in your hand — third-party and later-revision
 > controllers differ, and getting it wrong puts 5 V on a data line. The
