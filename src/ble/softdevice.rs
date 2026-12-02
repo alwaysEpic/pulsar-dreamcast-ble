@@ -4,7 +4,8 @@
 //! `SoftDevice` initialization and BLE advertising.
 
 use core::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
-use nrf_softdevice::ble::{peripheral, Address, AddressType, Connection, TxPower};
+use maple_protocol::conn_param_retry as want;
+use nrf_softdevice::ble::{peripheral, Address, AddressType, Connection, PhySet, TxPower};
 use nrf_softdevice::{raw, Softdevice};
 
 use crate::ble::hid::GamepadServer;
@@ -153,6 +154,26 @@ fn softdevice_config(gap_name: &'static [u8]) -> nrf_softdevice::Config {
 pub fn init_softdevice(profile: &Profile) -> &'static mut Softdevice {
     let config = softdevice_config(profile.gap_name);
     let sd = Softdevice::enable(&config);
+    // Answer a host's PHY request with 1M only. Without this the crate mirrors
+    // the host's preference and the link moves to 2M about a second after
+    // connecting, for throughput a 16-byte report does not need and at a cost
+    // of 3 dB of receiver sensitivity (-95 dBm at 1M, -92 at 2M) on a link
+    // whose weak direction is our receive side. Nothing ever steps a link
+    // back down, so the choice has to be made when the host asks.
+    nrf_softdevice::ble::set_preferred_phys(sd, PhySet::M1, PhySet::M1);
+    // Publish what we would ask for, so a host that reads the Peripheral
+    // Preferred Connection Parameters characteristic (Android's HID host does)
+    // can apply it on its own schedule rather than depending on a request that
+    // may arrive while it is still discovering services. The characteristic
+    // is already in the GAP service at its fixed handle; this only fills it in.
+    //
+    let ppcp = PREFERRED_CONN_PARAMS;
+    // SAFETY: the SoftDevice is enabled (above) and copies the struct before
+    // returning; `ppcp` is a well-formed local that outlives the call.
+    let rc = unsafe { raw::sd_ble_gap_ppcp_set(&raw const ppcp) };
+    if rc != 0 {
+        log!("BLE: PPCP not set, rc={}", rc);
+    }
     if let Some(prefix) = profile.public_prefix {
         // Keep the chip's own low three bytes so units still differ from each
         // other; `Address` bytes are little-endian, so the prefix is the top three.
@@ -262,6 +283,25 @@ static LAST_ADV_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU
 /// 16-byte notify every ~11 ms — a fraction of a milliamp averaged, against a
 /// 5 V boost feeding a Dreamcast controller.
 pub const TX_POWER: TxPower = TxPower::Plus8dBm;
+
+/// The connection parameters we publish and ask for — the rule and the values
+/// live in `maple_protocol::conn_param_retry`.
+pub const PREFERRED_CONN_PARAMS: raw::ble_gap_conn_params_t = raw::ble_gap_conn_params_t {
+    min_conn_interval: want::WANT_MIN,
+    max_conn_interval: want::WANT_MAX,
+    slave_latency: want::WANT_LATENCY,
+    conn_sup_timeout: want::WANT_SUP_TIMEOUT,
+};
+
+/// What the 5 s and 35 s retries ask a slow link for: a window that starts at
+/// Android's 11.25 ms floor instead of ending there. Never published in PPCP
+/// and never sent as the first request.
+pub const RETRY_CONN_PARAMS: raw::ble_gap_conn_params_t = raw::ble_gap_conn_params_t {
+    min_conn_interval: want::RETRY_MIN,
+    max_conn_interval: want::RETRY_MAX,
+    slave_latency: want::WANT_LATENCY,
+    conn_sup_timeout: want::WANT_SUP_TIMEOUT,
+};
 
 /// Start BLE advertising based on mode.
 ///

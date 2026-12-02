@@ -24,11 +24,15 @@ use super::{
     ws2812::{Rgb, Ws2812, LED_COUNT},
     xiao_common, ConfigRefresh, Observation, Reading,
 };
+use core::sync::atomic::{compiler_fence, Ordering};
 use embassy_nrf::gpio::{Flex, Input, Level, Output, OutputDrive, Pull};
 use embassy_nrf::peripherals::PWM1;
-use embassy_nrf::pwm::{DutyCycle, SimpleConfig, SimplePwm};
 use embassy_nrf::{Peri, Peripherals};
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
+use maple_protocol::motor_drive::{
+    compare, countertop, Drive, Pattern, Request, PULSE_HALF_MS_MAX, PULSE_OFF_SAMPLES_MAX,
+};
+use static_cell::ConstStaticCell;
 
 /// SDCKA bit position in P0 GPIO register.
 pub const PIN_A_BIT: u32 = 2; // P0.02 (D0)
@@ -333,60 +337,248 @@ impl Power {
 
 // ── Rumble: ERM motor on P0.29 (D3 → R5 → Q1 → CN3 motor), PWM1 ──────────────
 
-/// Rumble motor driver — PWM1 sets the motor duty (intensity).
+/// PWM1 register block (nRF52840). `Rumble` owns it through its `Peri<PWM1>`.
+const PWM1_BASE: usize = 0x4002_1000;
+const PWM_TASKS_STOP: usize = 0x004;
+const PWM_TASKS_SEQSTART0: usize = 0x008;
+const PWM_SHORTS: usize = 0x200;
+const PWM_INTENCLR: usize = 0x308;
+const PWM_ENABLE: usize = 0x500;
+const PWM_MODE: usize = 0x504;
+const PWM_COUNTERTOP: usize = 0x508;
+const PWM_PRESCALER: usize = 0x50C;
+const PWM_DECODER: usize = 0x510;
+const PWM_LOOP: usize = 0x514;
+/// `SEQ[0]` and `SEQ[1]`, each `PTR`, `CNT`, `REFRESH`, `ENDDELAY` in turn.
+const PWM_SEQ0: usize = 0x520;
+const PWM_SEQ1: usize = 0x540;
+const SEQ_PTR: usize = 0x0;
+const SEQ_CNT: usize = 0x4;
+const SEQ_REFRESH: usize = 0x8;
+const SEQ_ENDDELAY: usize = 0xC;
+const PWM_PSEL_OUT0: usize = 0x560;
+const SHORTS_LOOPSDONE_SEQSTART0: u32 = 1 << 2;
+
+/// P0.29 (D3) — `VIBRATOR_EN`. Doubles as its PSEL value (port 0, CONNECT=0)
+/// and its index into `PIN_CNF`.
+const VIBRATOR_PIN: u32 = 29;
+const P0_OUTCLR: usize = 0x5000_050C;
+const P0_PIN_CNF: usize = 0x5000_0700;
+/// `DIR=Output, INPUT=Disconnect`, standard drive — what embassy's PWM drivers
+/// apply to an output pin. PSEL alone does not enable the output buffer
+/// (see `ws2812`).
+const PIN_CNF_OUTPUT: u32 = 0x0000_0003;
+
+/// Compare-word bit 15: the output is high from the start of each period until
+/// the counter reaches the compare value, so high-time — base drive, motor on —
+/// is proportional to it. A compare of 0 is never high.
+const HIGH_FIRST: u16 = 0x8000;
+
+/// Sequence words. A production build plays at most a kick and a held duty, in
+/// sequence 0; a `rumble-tune` build also plays a pulse, its on-phase in
+/// sequence 0 and its off-phase in sequence 1, a word per millisecond.
+const SEQ0_WORDS: usize = if cfg!(feature = "rumble-tune") {
+    PULSE_HALF_MS_MAX as usize
+} else {
+    2
+};
+const SEQ1_WORDS: usize = if cfg!(feature = "rumble-tune") {
+    PULSE_OFF_SAMPLES_MAX as usize
+} else {
+    1
+};
+
+/// The PWM reads these by EasyDMA for as long as a pattern plays — a pulse
+/// re-reads them every cycle — so they live in statics, not in `Rumble`, which
+/// moves on its way from `init` to the poll loop.
+static SEQ0: ConstStaticCell<[u16; SEQ0_WORDS]> = ConstStaticCell::new([0; SEQ0_WORDS]);
+static SEQ1: ConstStaticCell<[u16; SEQ1_WORDS]> = ConstStaticCell::new([0; SEQ1_WORDS]);
+
+/// Rumble motor driver: host levels through `maple_protocol::motor_drive`
+/// onto PWM1.
 ///
-/// ⚠ PWM polarity/frequency to verify on hardware: the motor is low-side driven
-/// by Q1, so a higher duty on `VIBRATOR_EN` = stronger buzz.
+/// ✅ **Polarity confirmed 2026-07-27 from the netlist, no scope.** P0.29 →
+/// R5 → Q1 base; Q1 emitter → `GND`; Q1 collector → CN3 pin 2 and D4 anode;
+/// D4 cathode → `+5V` (flyback); CN3 pin 1 → `+5V`. An NPN low-side switch with
+/// the motor across +5 V and the collector, so **base HIGH = motor ON**, and
+/// [`HIGH_FIRST`] makes on-time ∝ duty.
+///
+/// ✅ **Run on hardware:** one 3 V 10 mm coin motor on
+/// CN3 spun at 40 / 70 / 100 / 150 of 255 (1 kHz, the old `SimplePwm`
+/// default), so the wiring, Q1 and this polarity are as reasoned above.
+///
+/// **The kick and the pulse run in the PWM, not in software.** A pattern is
+/// one or two EasyDMA sequences with `REFRESH` counts: a kick is two samples —
+/// the kick for its length, then the running duty, which the PWM holds once
+/// the sequence ends — and a pulse loops an on-phase sequence and an off-phase
+/// one through the `LOOPSDONE → SEQSTART0` short, each a run of 1 ms samples
+/// (`motor_drive::Program` says why one long sample loses its phase). No task, timer or interrupt
+/// is involved, so nothing here waits on or wakes the poll loop, and a stop
+/// (`set(0)`, on every path that leaves a session in `main.rs`) cuts a kick or pulse mid-phase.
+///
+/// ⚠ **CN3 switches the 5 V rail.** The production rule caps the running duty
+/// at `TOP_DUTY` (40 %); only the 30 ms kick goes to full. The `rumble-tune`
+/// bench channel is not capped: raw 255 puts nearly 5 V across a 3 V motor.
+///
+/// ⚠ **20 kHz is the starting choice, not yet a heard one.**
+/// 1 kHz whined at low duty; whether 20 kHz loses strength
+/// on Q1's ~2 mA of base drive is the open question.
 pub struct Rumble {
-    pwm: SimplePwm<'static>,
-    max_duty: u16,
+    seq0: &'static mut [u16; SEQ0_WORDS],
+    seq1: &'static mut [u16; SEQ1_WORDS],
+    drive: Drive,
+    // Held to keep the peripheral and the pin reserved for this driver.
+    _pwm: Peri<'static, PWM1>,
+    _pin: Peri<'static, embassy_nrf::peripherals::P0_29>,
 }
 
 impl Rumble {
-    /// Configure PWM1 on the rumble pin (starts off).
+    /// Take PWM1 and the rumble pin; the motor starts off.
     #[must_use]
     pub fn new(
         pwm: Peri<'static, PWM1>,
         pin: Peri<'static, embassy_nrf::peripherals::P0_29>,
     ) -> Self {
-        let config = SimpleConfig::default();
-        let max_duty = config.max_duty;
-        Self {
-            pwm: SimplePwm::new_1ch(pwm, pin, &config),
-            max_duty,
+        let rumble = Self {
+            seq0: SEQ0.take(),
+            seq1: SEQ1.take(),
+            drive: Drive::new(),
+            _pwm: pwm,
+            _pin: pin,
+        };
+        #[expect(
+            clippy::multiple_unsafe_ops_per_block,
+            reason = "one ordered bring-up: the line is driven low before its \
+                      output buffer is enabled, so the motor cannot blip at boot"
+        )]
+        // SAFETY: fixed nRF52840 GPIO P0 registers, valid and aligned by
+        // construction. `rumble` holds the `Peri<P0_29>` handle, so this pin is
+        // ours alone; `VIBRATOR_PIN` is a constant below 32, so the shift and the
+        // `PIN_CNF` offset stay in range.
+        unsafe {
+            core::ptr::write_volatile(P0_OUTCLR as *mut u32, 1 << VIBRATOR_PIN);
+            core::ptr::write_volatile(
+                (P0_PIN_CNF + 4 * VIBRATOR_PIN as usize) as *mut u32,
+                PIN_CNF_OUTPUT,
+            );
+        }
+        rumble.pwm_write(PWM_INTENCLR, 0xFFFF_FFFF);
+        rumble.stop();
+        rumble
+    }
+
+    /// Drive at host `level` (0-100) through the production rule: a kick on a
+    /// start from rest, then the level's duty. 0 stops at once, mid-kick or
+    /// mid-pulse.
+    pub fn set(&mut self, level: u8) {
+        let now = Instant::now().as_millis();
+        self.drive.set_level(level, now);
+        self.play(self.drive.pattern(now));
+    }
+
+    /// Act on a decoded rumble report.
+    pub fn request(&mut self, request: Request) {
+        match request {
+            Request::Level(level) => self.set(level),
+            // Only a `rumble-tune` build decodes one; anywhere else it stops the
+            // motor rather than play a pulse the sequence buffer has no room for.
+            Request::Tune(tune) if cfg!(feature = "rumble-tune") => {
+                // Whatever the host sends next starts from rest and kicks.
+                self.drive = Drive::new();
+                self.play(tune.pattern());
+            }
+            Request::Tune(_) => self.set(0),
         }
     }
 
-    /// Drive the motor at `intensity` (0 = off, 255 = full). Inverted polarity so
-    /// on-time ∝ intensity.
+    /// Stop PWM1: the line falls back to its GPIO level, low, and the motor is
+    /// off; the next start re-points the DMA before it plays.
     ///
-    /// ✅ **Polarity confirmed 2026-07-27 from the netlist + API, no scope.**
-    /// Board netlist: P0.29 → R5 → Q1 pin 1 (base); Q1 pin 2 (emitter) →
-    /// `GND`; Q1 pin 3 (collector) → CN3 pin 2 and D4 anode; D4 cathode → `+5V`
-    /// (flyback); CN3 pin 1 → `+5V`. An NPN low-side switch with the motor across
-    /// +5 V and the collector, so **base HIGH = motor ON**. embassy's
-    /// `DutyCycle::inverted` sets the output high while the counter is *below*
-    /// the duty value, making high-time = duty ∝ intensity. Ends check out:
-    /// 255 → duty = `max_duty` → 100 %; 0 → duty 0 → line always low → off.
+    /// The PS recommends changing `MODE`, `DECODER`, `PRESCALER`, `LOOP` and
+    /// `COUNTERTOP` only after the `STOPPED` event. This does not wait for it:
+    /// `ENABLE` is cleared straight after `STOP`, as embassy's `Sequencer::stop`
+    /// does, and the PS's own register table takes those values "immediately"
+    /// (COUNTERTOP "at any time"). A production build rewrites the same values
+    /// every time; only the bench channel's kHz changes them.
+    fn stop(&self) {
+        self.pwm_write(PWM_SHORTS, 0);
+        self.pwm_write(PWM_TASKS_STOP, 1);
+        self.pwm_write(PWM_ENABLE, 0);
+        // The buffer rewrite that follows must not move above the disable.
+        compiler_fence(Ordering::SeqCst);
+    }
+
+    /// Replace whatever is playing with `pattern`.
     ///
-    /// ⚠ **Never run on hardware** — no motor has been connected to CN3 (open
-    /// since Phase 4, 2026-07-02; deliberately deferred, rumble is a "maybe"
-    /// feature behind core stability). The reasoning above proves the firmware
-    /// matches the *intended* wiring, not that the board was assembled to match —
-    /// that is a multimeter continuity check, not a scope capture.
-    ///
-    /// ⚠ **Frequency is 1 kHz and nobody chose it.** `SimpleConfig::default()` is
-    /// `Prescaler::Div16` with `max_duty: 1000` → 16 MHz / 16 / 1000. That is
-    /// audible; small ERMs whine at 1 kHz, and rumble drivers normally sit at
-    /// 20–30 kHz to stay above hearing. Decide this deliberately before shipping
-    /// a motor. (`ch0_idle_level: Level::Low` is correct — motor off when idle.)
+    /// Every register is written on every start rather than once at boot — the
+    /// house rule for peripheral state — and the start always comes from a
+    /// stop, so the buffers are never rewritten under a running DMA.
+    fn play(&mut self, pattern: Pattern) {
+        self.stop();
+        let Some(program) = pattern.program() else {
+            return;
+        };
+        let top = countertop(program.khz);
+        let kick = HIGH_FIRST | compare(program.kick, top);
+        let duty = HIGH_FIRST | compare(program.duty, top);
+        let len = usize::from(program.on_samples).min(SEQ0_WORDS);
+        let kick_samples = usize::from(program.kick_samples);
+        for (i, word) in self.seq0.iter_mut().take(len).enumerate() {
+            *word = if i < kick_samples { kick } else { duty };
+        }
+        let off_len = program
+            .off_samples
+            .map_or(0, |n| usize::from(n).min(SEQ1_WORDS));
+        for word in self.seq1.iter_mut().take(off_len) {
+            *word = HIGH_FIRST; // compare 0: low for the whole period
+        }
+        // The words must be in RAM before the DMA is pointed at them.
+        compiler_fence(Ordering::SeqCst);
+
+        self.pwm_write(PWM_PSEL_OUT0, VIBRATOR_PIN);
+        self.pwm_write(PWM_MODE, 0); // up counter
+        self.pwm_write(PWM_PRESCALER, 0); // 16 MHz, so COUNTERTOP sets the kHz
+        self.pwm_write(PWM_DECODER, 0); // one word for all channels, REFRESH counts
+        self.pwm_write(PWM_COUNTERTOP, u32::from(top));
+        self.pwm_write(PWM_SEQ0 + SEQ_PTR, self.seq0.as_ptr() as u32);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "len is at most SEQ0_WORDS (500)"
+        )]
+        self.pwm_write(PWM_SEQ0 + SEQ_CNT, len as u32);
+        // A sample plays REFRESH + 1 periods.
+        let refresh = program.sample_periods.saturating_sub(1);
+        self.pwm_write(PWM_SEQ0 + SEQ_REFRESH, refresh);
+        self.pwm_write(PWM_SEQ0 + SEQ_ENDDELAY, 0);
+        if off_len > 0 {
+            self.pwm_write(PWM_SEQ1 + SEQ_PTR, self.seq1.as_ptr() as u32);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "off_len is at most SEQ1_WORDS (501)"
+            )]
+            self.pwm_write(PWM_SEQ1 + SEQ_CNT, off_len as u32);
+            self.pwm_write(PWM_SEQ1 + SEQ_REFRESH, refresh);
+            self.pwm_write(PWM_SEQ1 + SEQ_ENDDELAY, 0);
+            // SEQ0 then SEQ1 once, and LOOPSDONE starts SEQ0 again: for ever.
+            self.pwm_write(PWM_LOOP, 1);
+            self.pwm_write(PWM_SHORTS, SHORTS_LOOPSDONE_SEQSTART0);
+        } else {
+            // No loop: SEQ0 plays once and its last word is held.
+            self.pwm_write(PWM_LOOP, 0);
+        }
+        self.pwm_write(PWM_ENABLE, 1);
+        self.pwm_write(PWM_TASKS_SEQSTART0, 1);
+    }
+
     #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the product is bounded by max_duty, which the PWM peripheral caps at 15 bits"
+        clippy::unused_self,
+        reason = "`&self` is the proof of owning PWM1 that the SAFETY argument below rests on"
     )]
-    pub fn set(&mut self, intensity: u8) {
-        let duty = (u32::from(intensity) * u32::from(self.max_duty) / 255) as u16;
-        self.pwm.set_duty(0, DutyCycle::inverted(duty));
+    fn pwm_write(&self, offset: usize, value: u32) {
+        // SAFETY: `PWM1_BASE + offset` is a fixed nRF52840 PWM1 register for every
+        // offset named above, valid and aligned. `self` holds the `Peri<PWM1>`
+        // handle, so no other driver owns PWM1, and the SoftDevice does not use it.
+        unsafe { core::ptr::write_volatile((PWM1_BASE + offset) as *mut u32, value) }
     }
 }
 

@@ -138,7 +138,10 @@ pub struct Rumble;
 
 impl Rumble {
     /// No motor on the DK.
-    pub const fn set(&mut self, _intensity: u8) {}
+    pub const fn set(&mut self, _level: u8) {}
+
+    /// No motor on the DK.
+    pub const fn request(&mut self, _request: maple_protocol::motor_drive::Request) {}
 }
 
 /// Initialized board pins, ready for use by the main task.

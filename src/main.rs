@@ -16,6 +16,7 @@ use pulsar_dreamcast_ble::{ble, board, RAW_CONTROLLER_STATE};
 use embassy_time::Instant;
 use nrf_softdevice::Softdevice;
 // Panic handler is registered via #[panic_handler] in pulsar_dreamcast_ble::panic_handler
+use maple_protocol::vibration::PackLink;
 use pulsar_dreamcast_ble::SLEEP_TIMEOUT_MS;
 use pulsar_dreamcast_ble::{log, log_init};
 use static_cell::StaticCell;
@@ -159,6 +160,27 @@ async fn align_to_quiet_window(cap_ms: u64) -> Duration {
         }
     }
     start.elapsed()
+}
+
+/// Attempts at a vibration pack's stop on the way out of a session.
+const PACK_STOP_ATTEMPTS: u8 = 3;
+
+/// Stop the vibration pack now, without waiting for the poll loop's pacing.
+///
+/// For the paths that leave the session with the 5 V rail still up (the
+/// disconnect grace, sync): a pack holds its last command, so a stop that is
+/// only queued may never be sent. Each attempt takes a quiet window; a pack that
+/// acknowledges ends it early, and with no pack docked it costs nothing.
+async fn stop_pack(host: &MapleHost, bus: &mut MapleBus, pack: &mut PackLink) {
+    pack.stop();
+    for _ in 0..PACK_STOP_ATTEMPTS {
+        let Some(command) = pack.owed() else {
+            return;
+        };
+        let _ = align_to_quiet_window(EXTRA_ALIGN_CAP_MS).await;
+        let acked = host.set_vibration(bus, command.slot, command.word);
+        pack.note_result(command, acked, Instant::now().as_millis());
+    }
 }
 
 /// Body-time budget for the on-device overrun detector (`POLL_OVERRUNS`).
@@ -820,6 +842,8 @@ async fn main(spawner: Spawner) {
     // before any SoftDevice enable, address selection, GATT registration, or
     // bond access.
     let config_mode = pulsar_dreamcast_ble::take_config_boot_marker();
+    #[cfg(feature = "link-debug")]
+    pulsar_dreamcast_ble::load_retained_link_reason();
 
     // Silicon housekeeping: clear bootloader pin residue, then park the onboard
     // QSPI flash in Deep Power Down (no-op on boards that need neither).
@@ -1041,6 +1065,40 @@ async fn main(spawner: Spawner) {
     // that must not read as "not yet tried" and retry every pass. Cleared once
     // the window ends.
     let mut sync_splash_tried = false;
+    // The sync splash raised the rail from down and a controller answered, so
+    // the pad has zeroed again. The splash leaves the rail held (`RailHold::Sync`),
+    // which the connect below would read as "the rail never dropped".
+    let mut splash_raised_rail = false;
+    // The controller stopped answering and the link dropped before it answered
+    // again. If the host returns inside the rail hold, Phase 2 finds the pad
+    // with the rail never having been down, and neither `rail_up` nor the
+    // re-detect loop's `redetected` has run — yet the pad may have rebooted on
+    // a thumb, which is what the loss may have been.
+    let mut loss_unanswered = false;
+    // The stick re-zero estimator. It lives *above* the connection
+    // loop because its subject is the pad's zero, which the pad sets once per
+    // rail-up and a BLE reconnect does not touch: a link drop inside the rail
+    // hold re-enters Phase 2 and 3 with the pad still powered and its zero —
+    // right or wrong — still in force. Phase 2 tells it `rail_up` only when it
+    // actually brought the rail up (`rail_hold` was `Released`); a reconnect
+    // inside the hold keeps the correction and the running rest, so a rest a
+    // brief link drop lands in is not split. The
+    // unobserved stretch inside the hold is at most `RAIL_GRACE` (a sync window
+    // for `Sync`); a thumb that moved and came back within tolerance in that
+    // time would extend a rest it should have ended — accepted, and the next
+    // longer rest repairs it. Fed every fresh sample; its correction is applied
+    // to the sample before anything downstream sees it. `stick-zero-debug`
+    // publishes what it decided, running candidates included (`Heartbeat`),
+    // and re-arms it on a timer, so a debug build adopts outside the arming
+    // window too.
+    let mut stick_zero =
+        maple_protocol::stick_zero::StickZero::new(maple_protocol::stick_zero::Config::PRODUCTION);
+    let mut stick_zero_heartbeat = maple_protocol::stick_zero::Heartbeat::default();
+    #[cfg(feature = "stick-zero-debug")]
+    let mut stick_zero_shadow = pulsar_dreamcast_ble::StickZeroShadow::start(
+        0,
+        maple_protocol::stick_zero::Config::PRODUCTION.window,
+    );
 
     // Outer loop: wait for BLE connection, then poll controller
     loop {
@@ -1205,6 +1263,9 @@ async fn main(spawner: Spawner) {
                     if !outcome.acked {
                         log!("MAIN: SYNC write not acked (may still have drawn)");
                     }
+                    if rail_hold == RailHold::Released {
+                        splash_raised_rail = true;
+                    }
                     rail_hold = RailHold::Sync;
                 } else if rail_hold == RailHold::Released {
                     log!("MAIN: no controller answered, rail off");
@@ -1259,7 +1320,13 @@ async fn main(spawner: Spawner) {
         // `host_vmu::reset` is *not* here: the VMU storage service's egress can
         // be notified by the BLE task before this loop reaches Phase 2, so it is
         // reset at the connection instead, in `ble::task::run_connection`.
-        // Whatever the rail was held up for, Phase 2 owns it from here.
+        // Whatever the rail was held up for, Phase 2 owns it from here. Read
+        // before it is released: `Released` here means the rail is down and
+        // `rail_on` below is a real rail-up, which re-zeroes the pad.
+        // A sync splash that powered the pad from a dropped rail counts too:
+        // it holds the rail as `Sync`, but the pad zeroed when it came up.
+        let rail_was_down =
+            core::mem::take(&mut splash_raised_rail) || rail_hold == RailHold::Released;
         rail_hold = RailHold::Released;
 
         // --- Phase 2: Enable the controller rail and detect the controller ---
@@ -1274,6 +1341,23 @@ async fn main(spawner: Spawner) {
             log!("PWR: USB detected, boost off (passthrough)");
         } else {
             power.rail_on();
+        }
+        if rail_was_down {
+            // The pad is zeroing on whatever the thumb is doing right now;
+            // nothing the estimator knew describes it any more.
+            // On a USB-passthrough carrier the pad was never unpowered and
+            // this forgets a correction it could have kept — the product
+            // board has no such path, so the simple rule stands.
+            let now = Instant::now().as_ticks();
+            stick_zero.rail_up(now);
+            stick_zero_heartbeat = maple_protocol::stick_zero::Heartbeat::default();
+            #[cfg(feature = "stick-zero-debug")]
+            {
+                stick_zero_shadow = pulsar_dreamcast_ble::StickZeroShadow::start(
+                    now,
+                    maple_protocol::stick_zero::Config::PRODUCTION.window,
+                );
+            }
         }
         // Brief delay for power source startup
         Timer::after(Duration::from_millis(50)).await;
@@ -1419,6 +1503,16 @@ async fn main(spawner: Spawner) {
             pulsar_dreamcast_ble::RUMBLE_LEVEL.reset();
             rail_hold = RailHold::after_drop(Instant::now());
             continue;
+        }
+        // A real rail-up has armed the estimator already; a pad that answers
+        // again on a rail that stayed up is armed here, as the re-detect loop
+        // would have armed it had the link lasted.
+        if core::mem::take(&mut loss_unanswered) && !rail_was_down {
+            let now = Instant::now().as_ticks();
+            stick_zero.redetected(now);
+            #[cfg(feature = "stick-zero-debug")]
+            stick_zero_shadow
+                .redetected(now, maple_protocol::stick_zero::Config::PRODUCTION.window);
         }
 
         // --- Phase 3: Poll loop (active gaming) ---
@@ -1639,6 +1733,9 @@ async fn main(spawner: Spawner) {
         let mut last_state: Option<ControllerState> = None;
         let mut fail_count: u16 = 0;
         let mut last_activity = Instant::now();
+        // The stick re-zero estimator (`stick_zero`) is not built here: it
+        // outlives the connection and was reset at Phase 2's rail-up if the
+        // rail was actually down.
 
         // Goodbye state machine. Activated when GOODBYE_PENDING is set (button
         // task signals at the 7s hold mark, *during* the hold). We render BYE
@@ -1664,6 +1761,10 @@ async fn main(spawner: Spawner) {
         // never reach enter_system_off().
         const GOODBYE_WAIT_TIMEOUT_MS: u64 = 500;
         let mut goodbye_state: Option<GoodbyeState> = None;
+        // The vibration pack, if one is docked: its slot, what the host wants of
+        // it and what it last acknowledged. Per session — a pack found in a new
+        // session is stopped before anything is assumed about it.
+        let mut pack = PackLink::new();
 
         loop {
             // Fixed reference point for the pacer and the overrun detector
@@ -1731,6 +1832,9 @@ async fn main(spawner: Spawner) {
                         // restarts the pass after the queue empties.
                         if forced || !pulsar_dreamcast_ble::ble::host_vmu::draining() {
                             log!("MAIN: goodbye hold done — entering sleep");
+                            // Sleep drops the rail, but a board whose boost-off is
+                            // refused keeps it: stop the motor rather than rely on it.
+                            rumble.set(0);
                             // SAFETY: `sleep_now` requires an initialised SoftDevice and never returns.
                             // Both hold here: the SoftDevice is enabled during setup, well before this
                             // point, and this call diverges — nothing after it can observe the
@@ -1811,8 +1915,11 @@ async fn main(spawner: Spawner) {
                     // but we never applied. The rail stays up through the drain,
                     // the grace and sync, so this is the only thing
                     // that silences the motor — it must stay unconditional.
+                    // The pack is the same and more so: it holds its last
+                    // command, and nothing after this is certain to reach it.
                     rumble.set(0);
                     pulsar_dreamcast_ble::RUMBLE_LEVEL.reset();
+                    stop_pack(&host, &mut bus, &mut pack).await;
                     RAW_CONTROLLER_STATE.signal(ControllerState::default());
                     pulsar_dreamcast_ble::MAPLE_START_HELD
                         .store(false, core::sync::atomic::Ordering::Relaxed);
@@ -1891,8 +1998,18 @@ async fn main(spawner: Spawner) {
             }
 
             // Apply any pending rumble command from the host (HID output report).
-            if let Some(level) = pulsar_dreamcast_ble::RUMBLE_LEVEL.try_take() {
-                rumble.set(level);
+            if let Some(request) = pulsar_dreamcast_ble::RUMBLE_LEVEL.try_take() {
+                rumble.request(request);
+                pack.set_level(request.pack_level());
+            }
+
+            // Whatever the vibration pack is owed: a new power step, a repeat of
+            // a running one, or a command it did not acknowledge. Its own quiet
+            // window, like the VMU probe's, and at most one a pass.
+            if let Some(command) = pack.due(Instant::now().as_millis()) {
+                align_extra += align_to_quiet_window(EXTRA_ALIGN_CAP_MS).await;
+                let acked = host.set_vibration(&mut bus, command.slot, command.word);
+                pack.note_result(command, acked, Instant::now().as_millis());
             }
 
             // OTA DFU handoff from the button task. The reset happens here so
@@ -1962,6 +2079,11 @@ async fn main(spawner: Spawner) {
                     }
                 } else {
                     log!("MAIN: DFU pending — BOOT splash, then OTA bootloader");
+                    // The rail stays up through the bootloader, and a pack
+                    // holds its last command: stop both before the reset.
+                    rumble.set(0);
+                    pulsar_dreamcast_ble::RUMBLE_LEVEL.reset();
+                    stop_pack(&host, &mut bus, &mut pack).await;
                     let mut send_buf = pulsar_dreamcast_ble::vmu::build_boot_splash(
                         pulsar_dreamcast_ble::installed_app_version(),
                     );
@@ -2193,11 +2315,45 @@ async fn main(spawner: Spawner) {
                 pulsar_dreamcast_ble::MAPLE_START_HELD
                     .store(state.buttons.start, core::sync::atomic::Ordering::Relaxed);
 
-                // Publish the raw source sample on every successful poll. The
-                // remapper/config LiveInput path must see small analog changes
-                // even when the current HID inactivity filter considers them
-                // noise. `Signal` is intentionally a one-slot latest-value
-                // latch, so a faster producer simply replaces an unread sample.
+                // The stick re-zero estimator sees every fresh *raw* sample, and
+                // its correction is applied to the sample right after, before
+                // the HID path, the LiveInput latch or the change filter see
+                // it (`state_changed` compares inside the deadzone, so it must
+                // compare corrected values). Here, after `get_condition` has
+                // returned and never between TX and the RX capture; O(1) per
+                // sample, no clock read of its own.
+                #[cfg(feature = "stick-zero-debug")]
+                stick_zero_shadow.tick(iter_start.as_ticks(), &mut stick_zero);
+                let ended = stick_zero.sample(&state, iter_start.as_ticks());
+                let beat = stick_zero_heartbeat.note(stick_zero.candidate(iter_start.as_ticks()));
+                if ended.is_some() || beat.is_some() {
+                    #[cfg(feature = "stick-zero-debug")]
+                    let production_armed =
+                        stick_zero_shadow.production_armed(iter_start.as_ticks());
+                    #[cfg(not(feature = "stick-zero-debug"))]
+                    let production_armed = stick_zero.armed(iter_start.as_ticks());
+                    // Beat first, so an ended candidate wins the slot if both
+                    // land on one sample (they cannot: a beat needs a candidate
+                    // older than one period, and the one an ending sample
+                    // starts is new).
+                    if let Some(running) = beat {
+                        pulsar_dreamcast_ble::publish_stick_zero_running(
+                            &running,
+                            production_armed,
+                        );
+                    }
+                    if let Some(ended) = ended {
+                        pulsar_dreamcast_ble::publish_stick_zero(&ended, production_armed);
+                    }
+                }
+                let state = stick_zero.correct(state);
+
+                // Publish the source sample (raw bar the stick correction) on
+                // every successful poll. The remapper/config LiveInput path
+                // must see small analog changes even when the current HID
+                // inactivity filter considers them noise. `Signal` is
+                // intentionally a one-slot latest-value latch, so a faster
+                // producer simply replaces an unread sample.
                 RAW_CONTROLLER_STATE.signal(state);
 
                 // the idle gate, fed only from *fresh* samples: a
@@ -2422,9 +2578,46 @@ async fn main(spawner: Spawner) {
                     // its sub-peripheral bits are authoritative either way — that,
                     // not `detected`, is what makes `vmu_present` meaningful.
                     presence_known |= mask.is_some();
+                    // Every slot, from the same reply. One that has just filled
+                    // is asked what it is — once, in its own window — and a
+                    // vibration pack is kept; one that has emptied is forgotten.
+                    //
+                    // Slot 1 included, because on a built unit it is the only
+                    // slot a pack can go in: Pulsar's own shell fills the second.
+                    // A slot 1 that has not answered yet is taken for a VMU, as
+                    // it always was. It is not asked while saves are draining:
+                    // a device-info request is what arms a freshly docked card,
+                    // and the swap guard below depends on a swapped one staying
+                    // deaf until the writer has looked at it.
+                    if let Some(mask) = mask {
+                        use pulsar_dreamcast_ble::maple::host::addressing::SUB_SLOT_1;
+                        pack.note_mask(mask);
+                        let skip = if pulsar_dreamcast_ble::ble::host_vmu::draining() {
+                            SUB_SLOT_1
+                        } else {
+                            0
+                        };
+                        if let Some(slot) = pack.slot_to_classify(skip) {
+                            align_extra += align_to_quiet_window(EXTRA_ALIGN_CAP_MS).await;
+                            pack.note_functions(slot, host.sub_functions(&mut bus, slot));
+                            // Asking slot 1 what it is arms whatever card is in
+                            // it, exactly as `enumerate_vmu` below does — so the
+                            // service is told the same way, reply or no reply.
+                            // A card swapped inside the four-miss window keeps
+                            // its generation; without this the guard would
+                            // still call it verified and the next save would
+                            // land on it unfingerprinted.
+                            if slot == SUB_SLOT_1 {
+                                pulsar_dreamcast_ble::ble::host_vmu::note_enumerated();
+                            }
+                        }
+                    }
+                    // A pack in slot 1 is not a VMU: no LCD to draw on, no card
+                    // to serve, and the LED gauge stays lit.
                     let detected = mask.is_some_and(|m| {
                         m & pulsar_dreamcast_ble::maple::host::addressing::SUB_SLOT_1 != 0
-                    });
+                    }) && pack.slot()
+                        != Some(pulsar_dreamcast_ble::maple::host::addressing::SUB_SLOT_1);
                     if detected {
                         vmu_probe_misses = 0;
                         vmu_present = true;
@@ -2469,7 +2662,23 @@ async fn main(spawner: Spawner) {
                         if !was_present || (vmu_enum_passes >= 3 && !draining) {
                             vmu_enum_passes = 0;
                             align_extra += align_to_quiet_window(EXTRA_ALIGN_CAP_MS).await;
-                            let _ = host.enumerate_vmu(&mut bus);
+                            // The same frame `enumerate_vmu` sends, with the
+                            // reply read instead of dropped: a pack swapped in
+                            // for the VMU between two presence probes never
+                            // empties the slot, so this answer is the only
+                            // thing that says the slot changed hands — and it
+                            // is already on the bus. No request is added for
+                            // it. A swap the other way is not caught here (a
+                            // stopped pack is sent nothing); re-seating the
+                            // VMU for one probe is what clears that.
+                            let functions = host.sub_functions(
+                                &mut bus,
+                                pulsar_dreamcast_ble::maple::host::addressing::SUB_SLOT_1,
+                            );
+                            pack.note_functions(
+                                pulsar_dreamcast_ble::maple::host::addressing::SUB_SLOT_1,
+                                functions,
+                            );
                             pulsar_dreamcast_ble::ble::host_vmu::note_enumerated();
                         }
                     } else {
@@ -2624,12 +2833,18 @@ async fn main(spawner: Spawner) {
                     log!("MAPLE: Controller lost, re-detecting...");
                     RAW_CONTROLLER_STATE.signal(ControllerState::default());
                     last_state = None;
+                    // The synthetic neutral above never reaches the estimator.
+                    stick_zero.controller_lost();
                     // The controller — and the VMU docked in it — may have
                     // power-cycled rather than merely glitched. Force an
                     // immediate re-probe instead of waiting out the 3s cadence,
                     // and redraw as soon as it answers.
                     vmu_present = false;
                     presence_known = false; // nothing has answered since the loss
+                                            // The pack may have lost power with the controller or may
+                                            // still be turning: whatever the host wants goes out again
+                                            // once the bus answers.
+                    pack.note_controller_lost();
 
                     // tell the host service here, not at the next
                     // window head — there may not be one for minutes. The
@@ -2676,10 +2891,22 @@ async fn main(spawner: Spawner) {
                             break;
                         }
 
+                        // The host is still connected and may stop or change
+                        // its rumble while the controller is away. The on-board
+                        // motor follows it here; the pack gets the level once
+                        // the bus answers again.
+                        if let Some(request) = pulsar_dreamcast_ble::RUMBLE_LEVEL.try_take() {
+                            rumble.request(request);
+                            pack.set_level(request.pack_level());
+                        }
+
                         if board::SUPPORTS_SLEEP
                             && redetect_start.elapsed().as_millis() >= SLEEP_TIMEOUT_MS
                         {
                             log!("MAPLE: Re-detect timeout, entering System Off");
+                            // Sleep drops the rail, but a board whose boost-off is
+                            // refused keeps it: stop the motor rather than rely on it.
+                            rumble.set(0);
                             // SAFETY: `sleep_now` requires an initialised SoftDevice and never returns.
                             // Both hold here: the SoftDevice is enabled during setup, well before this
                             // point, and this call diverges — nothing after it can observe the
@@ -2696,10 +2923,42 @@ async fn main(spawner: Spawner) {
                         // once, like the 15 s.
                         if goodbye_due() {
                             log!("MAIN: re-detect goodbye — entering sleep");
+                            // Sleep drops the rail, but a board whose boost-off is
+                            // refused keeps it: stop the motor rather than rely on it.
+                            rumble.set(0);
                             // SAFETY: as at the re-detect timeout above — an
                             // initialised SoftDevice, and this call diverges.
                             unsafe {
                                 sleep_now(&mut power, &mut status);
+                            }
+                        }
+
+                        // The update gesture, as in Phase 2's detection and
+                        // for the same reason: a controller that has stopped
+                        // answering is when an update is most wanted, and the
+                        // chord needs no controller. Unread here, the request
+                        // waited for the controller to come back — a reset up
+                        // to a minute after the LED had confirmed it — or was
+                        // lost to the re-detect timeout's sleep. Nothing is
+                        // draining (see the sleep hold above), so there is no
+                        // refusal for saves.
+                        if pulsar_dreamcast_ble::DFU_PENDING
+                            .swap(false, core::sync::atomic::Ordering::Relaxed)
+                        {
+                            if let Some(_verdict) = dfu_battery_refusal(&mut power).await {
+                                log!(
+                                    "MAIN: re-detect DFU refused: {:?} (need {}% or charger)",
+                                    _verdict,
+                                    DFU_MIN_BATTERY_PCT
+                                );
+                            } else {
+                                log!("MAIN: re-detect DFU pending — OTA bootloader");
+                                // The rail stays up through the bootloader: stop
+                                // the motor. No splash and no pack stop — nothing
+                                // on the bus is answering.
+                                rumble.set(0);
+                                pulsar_dreamcast_ble::RUMBLE_LEVEL.reset();
+                                pulsar_dreamcast_ble::reboot_into_ota_dfu();
                             }
                         }
 
@@ -2735,6 +2994,14 @@ async fn main(spawner: Spawner) {
                             vmu_battery_charging = snap.charging == Some(true);
                             fail_count = 0;
                             last_activity = Instant::now();
+                            // The pad may have rebooted on a thumb: arm the
+                            // estimator for a window.
+                            stick_zero.redetected(last_activity.as_ticks());
+                            #[cfg(feature = "stick-zero-debug")]
+                            stick_zero_shadow.redetected(
+                                last_activity.as_ticks(),
+                                maple_protocol::stick_zero::Config::PRODUCTION.window,
+                            );
                             break;
                         }
                         Timer::after(Duration::from_millis(retry_delay_ms)).await;
@@ -2744,14 +3011,19 @@ async fn main(spawner: Spawner) {
                     // If BLE disconnected during re-detection, break to outer loop
                     if get_connection_state() != ConnectionState::Connected {
                         log!("MAIN: BLE disconnected during controller re-detect");
+                        loss_unanswered = true;
                         // The generation already ended with the controller
                         // (`set_vmu_present(false)` above); this is the
                         // leaving-the-loop rule applied for uniformity.
                         pulsar_dreamcast_ble::ble::host_vmu::unwatched();
                         // As at the poll loop's own disconnect: the rail is held
                         // through the grace, so the motor has to be stopped here.
+                        // The pack is asked too, though a controller that has
+                        // stopped answering may not pass it on; its own
+                        // auto-stop is what bounds that case.
                         rumble.set(0);
                         pulsar_dreamcast_ble::RUMBLE_LEVEL.reset();
+                        stop_pack(&host, &mut bus, &mut pack).await;
                         // From the drop: a drain hold may have kept this loop
                         // running since `link_lost_at`, as at the leave path.
                         rail_hold = RailHold::after_drop(link_lost_at.unwrap_or_else(Instant::now));
@@ -2873,6 +3145,9 @@ async fn main(spawner: Spawner) {
                 && !pulsar_dreamcast_ble::ble::host_vmu::draining()
             {
                 log!("MAIN: Inactivity timeout (10 min), entering System Off");
+                // Sleep drops the rail, but a board whose boost-off is
+                // refused keeps it: stop the motor rather than rely on it.
+                rumble.set(0);
                 // SAFETY: `sleep_now` requires an initialised SoftDevice and never returns.
                 // Both hold here: the SoftDevice is enabled during setup, well before this
                 // point, and this call diverges — nothing after it can observe the

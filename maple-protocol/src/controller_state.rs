@@ -158,7 +158,7 @@ impl ButtonState {
 }
 
 /// Dreamcast analog stick center value (0-255 range).
-const DC_STICK_CENTER: u8 = 128;
+pub(crate) const DC_STICK_CENTER: u8 = 128;
 
 /// Xbox BLE stick center value (unsigned 16-bit, 0-65535 range).
 const XBOX_STICK_CENTER: u16 = 32768;
@@ -188,7 +188,7 @@ const TRIGGER_NOISE_FLOOR: u8 = 5;
 /// `state_changed` treats axis pairs that are both inside the deadzone as
 /// unchanged — the post-deadzone HID output is identical, so emitting a
 /// notify would wake the host without any user intent.
-const STICK_DEADZONE: u16 = 5;
+pub(crate) const STICK_DEADZONE: u16 = 5;
 
 /// D-pad/hat 16-way match (Xbox convention: 1-8, 0 = neutral). Opposing
 /// pairs fall through to the `_ => NEUTRAL` arm — today's rule, kept

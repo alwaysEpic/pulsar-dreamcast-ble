@@ -44,7 +44,9 @@
 //! - `sync_button`: `Input<'static>`, `sync_led`: `Output<'static>`.
 //! - `status`: `StatusIndicator` — logical LED/lighting state.
 //! - `power`: `Power` — 5 V rail, external-power detect, and battery gauge.
-//! - `rumble`: `Rumble` — `set(intensity: u8)` drives a vibration motor (no-op where absent).
+//! - `rumble`: `Rumble` — `request(Request)` acts on a decoded rumble report and
+//!   `set(level: u8)` drives a host level 0-100, `set(0)` being an immediate stop
+//!   (both no-ops where there is no motor).
 //! - `spim_capture`: `Option<maple::spim_capture::Parts>` — the SPIM pair, trigger
 //!   channel and two clock pins for the hardware reply capture. **The carrier
 //!   (`pulsarv1`) and the XIAO supply it; the DK does not** (: those two

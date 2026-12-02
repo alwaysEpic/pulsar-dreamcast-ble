@@ -80,8 +80,8 @@ pub struct HidService {
     /// The real Xbox One S/Series BLE controller exposes this, and Windows'
     /// "Bluetooth LE XINPUT compatible input device" driver requires an Output
     /// report to start (no Output → Code 10 / STATUS_INVALID_PARAMETER). Writes
-    /// are accepted and ignored — the gatt_server run loop swallows all writes
-    /// (no Dreamcast rumble actuator wired yet).
+    /// carry the host's rumble level; `ble::task` decodes them for the
+    /// vibration pack and the on-board motor.
     #[characteristic(
         uuid = "2A4D",
         write,
@@ -349,6 +349,22 @@ impl GamepadServer {
             b
         };
 
+        // Debug-only: same four bytes, carrying the stick re-zero estimator's
+        // last ended candidate, or a heartbeat for the running one (layout at
+        // `crate::publish_stick_zero`). Injected before
+        // dedup like the channels above. The payload changes once per ended
+        // candidate — a candidate ends on movement, when reports are flowing
+        // anyway — and once per 5 s of a running one, so a still pad sends one
+        // extra report per heartbeat; otherwise dedup dynamics stay close to
+        // a bare build's.
+        #[cfg(feature = "stick-zero-debug")]
+        let bytes = {
+            let mut b = bytes;
+            let packed = crate::STICK_ZERO_REPORT.load(core::sync::atomic::Ordering::Relaxed);
+            b[4..8].copy_from_slice(&packed.to_le_bytes());
+            b
+        };
+
         #[cfg(feature = "connparam-debug")]
         let bytes = {
             let mut b = bytes;
@@ -358,6 +374,41 @@ impl GamepadServer {
             b[5] = u8::try_from(p.min_conn_interval).unwrap_or(0xFF);
             b[6] = u8::try_from(p.max_conn_interval).unwrap_or(0xFF);
             b[7] = crate::CONNPARAM_MAGIC;
+            b
+        };
+
+        // Diagnostic: while A+B+X+Y are held, the right stick spells out the
+        // link's state a page at a time (`maple_protocol::link_readout`).
+        // Released, nothing is written and the payload is a normal build's.
+        // Injected before dedup, so a page turn is a change and goes out even
+        // with the pad otherwise still.
+        #[cfg(feature = "link-debug")]
+        let bytes = {
+            use maple_protocol::link_readout;
+            let mut b = bytes;
+            let now_ms = embassy_time::Instant::now().as_millis();
+            // The RSSI is latched in the gate so its two pages show one
+            // measurement, not the halves of two.
+            let live_rssi = crate::LINK_RSSI.load(core::sync::atomic::Ordering::Relaxed);
+            let shown = LINK_GATE.lock(|cell| {
+                let mut gate = cell.get();
+                let page = gate.page(link_readout::chord_held(report.buttons), now_ms);
+                let shown = page.map(|page| (page, gate.rssi(page, live_rssi)));
+                cell.set(gate);
+                shown
+            });
+            if let Some((page, rssi)) = shown {
+                let (tx_phy, rx_phy) = conn.phys();
+                let snapshot = link_readout::Snapshot {
+                    interval: conn.conn_params().max_conn_interval,
+                    tx_phy,
+                    rx_phy,
+                    last_reason: crate::LINK_LAST_REASON
+                        .load(core::sync::atomic::Ordering::Relaxed),
+                    rssi,
+                };
+                b[4..8].copy_from_slice(&link_readout::stick_bytes(page, &snapshot));
+            }
             b
         };
 
@@ -438,6 +489,16 @@ impl GamepadServer {
         (profile.serialize_report)(*report)
     }
 }
+
+/// `link-debug`: when the readout chord went down, so `send_report` knows
+/// whether to show the readout and which page it is on.
+#[cfg(feature = "link-debug")]
+static LINK_GATE: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::Cell<maple_protocol::link_readout::Gate>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(
+    maple_protocol::link_readout::Gate::new(),
+));
 
 /// Cache of the most recently sent 16-byte HID report payload, used by
 /// `send_report` for wire-level dedup. `None` until the first send.

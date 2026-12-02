@@ -123,8 +123,9 @@ pub const MAX_NOTIFY_FAILURES: u8 = 10;
 /// unchanging ones.
 pub const VMU_DRAIN_INTERVAL_MS: u64 = 8;
 
-/// Timeout before entering sleep when disconnected (ms).
-pub const SLEEP_TIMEOUT_MS: u64 = 60_000;
+/// Timeout before entering sleep when disconnected (ms). A link that was lost
+/// rather than ended gets longer — see `maple_protocol::reconnect_window`.
+pub const SLEEP_TIMEOUT_MS: u64 = maple_protocol::reconnect_window::SEARCH_MS;
 
 /// Latest raw Dreamcast controller sample shared between thread-mode tasks.
 ///
@@ -545,6 +546,159 @@ compile_error!(
     "poll-period-debug and maple-fail-debug both overwrite HID report bytes 4-7; enable only one"
 );
 
+#[cfg(all(feature = "stick-zero-debug", feature = "gauge-debug"))]
+compile_error!(
+    "stick-zero-debug and gauge-debug both overwrite HID report bytes 4-7; enable only one"
+);
+
+#[cfg(all(feature = "stick-zero-debug", feature = "connparam-debug"))]
+compile_error!(
+    "stick-zero-debug and connparam-debug both overwrite HID report bytes 4-7; enable only one"
+);
+
+#[cfg(all(feature = "stick-zero-debug", feature = "maple-fail-debug"))]
+compile_error!(
+    "stick-zero-debug and maple-fail-debug both overwrite HID report bytes 4-7; enable only one"
+);
+
+#[cfg(all(feature = "stick-zero-debug", feature = "poll-period-debug"))]
+compile_error!(
+    "stick-zero-debug and poll-period-debug both overwrite HID report bytes 4-7; enable only one"
+);
+
+/// The last candidate the stick re-zero estimator ended, packed
+/// for the `stick-zero-debug` HID channel — layout at [`publish_stick_zero`].
+///
+/// Always compiled, unlike the other channels' statics, and on purpose: this
+/// store is what keeps the estimator live in a build that has no channel to
+/// read it. The production ELF and a `poll-period-debug` ELF then carry the
+/// same poll-loop code as the `stick-zero-debug` build, so a poll-period
+/// check on one measures what the other runs. One relaxed `u32` store per ended candidate, nothing per
+/// sample; without the feature nothing reads it.
+pub static STICK_ZERO_REPORT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// High nibble of byte 7 marking a `stick-zero-debug` payload that reports an
+/// *ended* candidate. The low nibble is flags, so a capture matches on
+/// `b7 & 0xF0`.
+pub const STICK_ZERO_MAGIC: u8 = 0xD0;
+
+/// High nibble of byte 7 for a heartbeat: the *running* candidate.
+///
+/// Published every [`maple_protocol::stick_zero::Heartbeat::PERIOD`] of its
+/// life with the same layout as an ended one. Without it a long rest is
+/// invisible until it ends, and a capture cut mid-rest loses it.
+/// The ended payload that precedes a beat stays on
+/// the wire for at least one period, since the next candidate has to live
+/// that long first.
+pub const STICK_ZERO_RUNNING_MAGIC: u8 = 0xE0;
+
+/// Ticks in a quarter second, the channel's duration unit: 63.75 s saturates,
+/// enough to rank menu rests against `t_long`.
+const STICK_ZERO_QUARTER_SECOND: u64 = maple_protocol::stick_zero::TICKS_PER_SECOND / 4;
+
+/// Publish an ended candidate for the `stick-zero-debug` HID channel.
+///
+/// Layout, low byte first: `[duration, x, y, flags]`. Duration in quarter
+/// seconds, saturating; `x`/`y` the implied offset as `i8` in the firmware's
+/// field order — `stick_x` then `stick_y`, and `stick_y` is the *horizontal*
+/// axis on the wire (`to_gamepad_report` maps it to HID X), so a decoder
+/// labels byte 6 as X; flags are
+/// [`STICK_ZERO_MAGIC`] with bit 0 = production would have been armed when
+/// it ended (the debug build arms itself on a timer, so the estimator's own
+/// state does not say), bit 1 = the estimator adopted it, bit 2 = rejected as
+/// saturated, bit 3 toggling per publish so two identical candidates in a row
+/// read as two. "Production would have adopted" is bits 0 and 1 together — an
+/// approximation, since the debug build's estimator has its own length bar.
+///
+/// A candidate shorter than a quarter second is not published: it would read
+/// as 0 and carry nothing a sweep does not already show.
+pub fn publish_stick_zero(ended: &maple_protocol::stick_zero::Ended, production_armed: bool) {
+    publish_stick_zero_with(STICK_ZERO_MAGIC, ended, production_armed);
+}
+
+/// Publish a heartbeat for the running candidate.
+///
+/// [`publish_stick_zero`]'s layout under [`STICK_ZERO_RUNNING_MAGIC`], with
+/// the duration so far and the verdict as it stands (adopted once it passed
+/// `t_long` armed, say). The caller paces it with `stick_zero::Heartbeat`.
+pub fn publish_stick_zero_running(
+    running: &maple_protocol::stick_zero::Ended,
+    production_armed: bool,
+) {
+    publish_stick_zero_with(STICK_ZERO_RUNNING_MAGIC, running, production_armed);
+}
+
+fn publish_stick_zero_with(
+    mark: u8,
+    ended: &maple_protocol::stick_zero::Ended,
+    production_armed: bool,
+) {
+    use core::sync::atomic::{AtomicU8, Ordering};
+    use maple_protocol::stick_zero::Verdict;
+    static TOGGLE: AtomicU8 = AtomicU8::new(0);
+    let quarters = u8::try_from(ended.duration / STICK_ZERO_QUARTER_SECOND).unwrap_or(u8::MAX);
+    if quarters == 0 {
+        return;
+    }
+    let toggle = TOGGLE.fetch_xor(1, Ordering::Relaxed) & 1;
+    let flags = mark
+        | u8::from(production_armed)
+        | (u8::from(ended.verdict == Verdict::Adopted) << 1)
+        | (u8::from(ended.verdict == Verdict::Saturated) << 2)
+        | (toggle << 3);
+    let packed = u32::from(quarters)
+        | (u32::from(ended.offset.x.to_ne_bytes()[0]) << 8)
+        | (u32::from(ended.offset.y.to_ne_bytes()[0]) << 16)
+        | (u32::from(flags) << 24);
+    STICK_ZERO_REPORT.store(packed, Ordering::Relaxed);
+}
+
+/// The `stick-zero-debug` build's arming bookkeeping.
+///
+/// Production arms the estimator only at rail-up and at a re-detect, for one
+/// window. A debug run on a healthy pad would then examine ten minutes and
+/// nothing after them, so this re-arms the estimator on a
+/// timer and keeps, beside it, what production's arming state *would* be, for
+/// the channel to report.
+#[cfg(feature = "stick-zero-debug")]
+pub struct StickZeroShadow {
+    production_armed_until: u64,
+    rearm_at: u64,
+}
+
+#[cfg(feature = "stick-zero-debug")]
+impl StickZeroShadow {
+    /// Re-arm cadence: every 5 min.
+    const REARM_TICKS: u64 = 5 * 60 * maple_protocol::stick_zero::TICKS_PER_SECOND;
+
+    /// Start at a rail-up: production is armed from here for the window.
+    #[must_use]
+    pub const fn start(now: u64, window: u64) -> Self {
+        Self {
+            production_armed_until: now.saturating_add(window),
+            rearm_at: now.saturating_add(Self::REARM_TICKS),
+        }
+    }
+
+    /// A re-detect arms production too.
+    pub const fn redetected(&mut self, now: u64, window: u64) {
+        self.production_armed_until = now.saturating_add(window);
+    }
+
+    /// Re-arm the estimator when the timer is due. Called every fresh sample.
+    pub const fn tick(&mut self, now: u64, estimator: &mut maple_protocol::stick_zero::StickZero) {
+        if now >= self.rearm_at {
+            estimator.arm(now);
+            self.rearm_at = now.saturating_add(Self::REARM_TICKS);
+        }
+    }
+
+    #[must_use]
+    pub const fn production_armed(&self, now: u64) -> bool {
+        now < self.production_armed_until
+    }
+}
+
 /// Debug-only: raw return code of the last `sd_ble_gap_conn_param_update` call
 /// (`connparam-debug` feature). `u32::MAX` until an attempt is made.
 ///
@@ -570,7 +724,76 @@ pub fn publish_connparam_rc(rc: u32) {
     CONNPARAM_RC.store(rc, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// Rumble intensity (0-255) requested by the BLE host via the HID rumble Output
-/// report. The board's `Rumble` handle drives the motor from this; boards
-/// without a motor (dk/xiao) ignore it.
-pub static RUMBLE_LEVEL: Signal<CriticalSectionRawMutex, u8> = Signal::new();
+#[cfg(all(
+    feature = "link-debug",
+    any(
+        feature = "gauge-debug",
+        feature = "connparam-debug",
+        feature = "maple-fail-debug",
+        feature = "poll-period-debug",
+        feature = "stick-zero-debug"
+    )
+))]
+compile_error!(
+    "link-debug and the other debug channels all overwrite HID report bytes 4-7; enable only one"
+);
+
+/// `link-debug`: HCI reason the last connection ended with, 0 when none is
+/// recorded. Loaded from the retained register at boot, so it describes the
+/// last connection even when the unit slept in between.
+#[cfg(feature = "link-debug")]
+pub static LINK_LAST_REASON: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// `link-debug`: signal strength the unit hears the host at, as a magnitude in
+/// −dBm; `link_readout::RSSI_NONE` until the first measurement of a connection.
+#[cfg(feature = "link-debug")]
+pub static LINK_RSSI: core::sync::atomic::AtomicU8 =
+    core::sync::atomic::AtomicU8::new(maple_protocol::link_readout::RSSI_NONE);
+
+/// `link-debug`: pick up the disconnect reason retained across sleep.
+///
+/// Call it where [`take_config_boot_marker`] is called and for the same
+/// reason: the SoftDevice is not enabled yet, so POWER can be read directly.
+/// Nothing is cleared; the reason stands until the next connection ends.
+#[cfg(feature = "link-debug")]
+pub fn load_retained_link_reason() {
+    // nRF52840 POWER base 0x4000_0000 + GPREGRET2 offset 0x520.
+    const GPREGRET2: *const u32 = 0x4000_0520 as *const u32;
+
+    // SAFETY: GPREGRET2 is a 32-bit aligned nRF52840 MMIO register at a fixed
+    // address. This runs before the SoftDevice is enabled, so the application
+    // may read POWER directly; it is a read, and the pointer is not retained.
+    let retained = unsafe { core::ptr::read_volatile(GPREGRET2) };
+    LINK_LAST_REASON.store(
+        maple_protocol::link_readout::retained_reason(retained),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// `link-debug`: record why a connection ended, for the readout and across
+/// sleep. Needs the SoftDevice enabled (it owns POWER once it is).
+#[cfg(feature = "link-debug")]
+pub fn record_link_reason(reason: u8) {
+    use maple_protocol::link_readout;
+    use nrf_softdevice_s140 as sd_raw;
+
+    LINK_LAST_REASON.store(reason, core::sync::atomic::Ordering::Relaxed);
+    // Only the five reason bits are touched: bit 2 is the configuration-boot
+    // marker and the bootloader reads the rest. A failed write costs the
+    // reason its survival across sleep and nothing else, so it is not retried.
+    // SAFETY: SoftDevice SVC on GPREGRET2 (register id 1) taking integers
+    // only; the SoftDevice is enabled, because a connection has just ended.
+    let _ = unsafe { sd_raw::sd_power_gpregret_clr(1, link_readout::RETAINED_MASK) };
+    // SAFETY: as above — an integer-only SVC with the SoftDevice enabled.
+    let _ = unsafe { sd_raw::sd_power_gpregret_set(1, link_readout::retained_bits(reason)) };
+}
+
+/// The latest rumble request from the BLE host's HID rumble Output report.
+///
+/// Decoded by `maple_protocol::motor_drive::decode_report`: a host level 0-100,
+/// or in a `rumble-tune` build a bench tuning request. One signal for both, so
+/// a stop sent after a tuning request is never overtaken by it. The board's
+/// `Rumble` drives CN3 from it (dk/xiao ignore it) and the poll loop drives a
+/// vibration pack from its `pack_level`.
+pub static RUMBLE_LEVEL: Signal<CriticalSectionRawMutex, maple_protocol::motor_drive::Request> =
+    Signal::new();

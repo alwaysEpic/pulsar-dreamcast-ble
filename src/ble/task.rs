@@ -25,6 +25,7 @@ use crate::maple::ControllerState;
 use crate::{PROFILE_CHANGE, RAW_CONTROLLER_STATE, SYNC_MODE, WAKE_REQUEST};
 use maple_protocol::guide_chord::GuideChord;
 use maple_protocol::notify_budget::{NotifyBudget, Outcome, Verdict};
+use maple_protocol::reconnect_window;
 use maple_protocol::remap::RemapTable;
 
 use crate::BATTERY_LEVEL;
@@ -60,6 +61,12 @@ pub async fn ble_task(
     // the loop the user complained about.
     let mut had_connection = false;
 
+    // Set when a session ended in a link nobody asked to end (supervision
+    // timeout, edge of range), and spent by the reconnect search that follows
+    // it. Such a search keeps advertising and sleeps later than any other —
+    // the rule and the reason are `maple_protocol::reconnect_window`.
+    let mut link_lost = false;
+
     loop {
         // Check for profile switch request (non-blocking)
         if PROFILE_CHANGE.signaled() {
@@ -87,6 +94,12 @@ pub async fn ble_task(
                 //     -> WAKE_REQUEST, or 3s hold -> SYNC_MODE).
                 //  4. After SLEEP_TIMEOUT_MS total disconnected time, sleep
                 //     (XIAO) or fall to Idle (DK).
+                //
+                // A lost link is the exception to 1, 2 and 4: the host did not
+                // go to sleep, it stopped hearing us, so the bursts repeat and
+                // the sleep deadline moves out (`reconnect_window`).
+                let searching_for_lost_link = core::mem::take(&mut link_lost);
+                let sleep_after_ms = reconnect_window::sleep_after_ms(searching_for_lost_link);
                 let total_start = Instant::now();
                 let conn = if bonder.has_bond() {
                     // On boot, do one initial reconnect burst. After any
@@ -115,6 +128,22 @@ pub async fn ble_task(
                                     // returns on the sleep deadline, leaving it
                                     // set would buy a second unasked-for burst
                                     // before the unit is allowed to sleep.
+                                    //
+                                    // A lost link is the one case that does
+                                    // advertise again, until its own deadline.
+                                    if reconnect_window::advertise_again(
+                                        searching_for_lost_link,
+                                        total_start.elapsed().as_millis(),
+                                    ) {
+                                        // `advertise` also returns `Err` at
+                                        // once when the SoftDevice refuses to
+                                        // start; without a wait that would spin
+                                        // this loop against the executor until
+                                        // the deadline. After a burst that ran
+                                        // its 10 s the pause is nothing.
+                                        Timer::after(Duration::from_millis(100)).await;
+                                        continue;
+                                    }
                                     log!("BLE: Reconnect window elapsed, going silent");
                                     wake_pending = false;
                                 }
@@ -132,7 +161,7 @@ pub async fn ble_task(
 
                         // Total-disconnect timeout: bail to System Off (XIAO) or
                         // Idle (DK).
-                        if total_start.elapsed().as_millis() >= crate::SLEEP_TIMEOUT_MS {
+                        if total_start.elapsed().as_millis() >= sleep_after_ms {
                             if crate::board::SUPPORTS_SLEEP {
                                 // Hand off to main rather than sleeping here:
                                 // main owns `Power` and powers the 5 V boost
@@ -159,8 +188,7 @@ pub async fn ble_task(
                         // instead of sleeping. Bound the wait by what is left
                         // of the sleep budget and let the loop re-check.
                         let sleep_budget = Duration::from_millis(
-                            crate::SLEEP_TIMEOUT_MS
-                                .saturating_sub(total_start.elapsed().as_millis()),
+                            sleep_after_ms.saturating_sub(total_start.elapsed().as_millis()),
                         );
                         let wake_future = WAKE_REQUEST.wait();
                         let sync_future = SYNC_MODE.wait();
@@ -212,12 +240,17 @@ pub async fn ble_task(
                     match outcome {
                         // No window is open here, so there is nothing to refuse;
                         // treat it as an ordinary lost session if it ever happens.
-                        SessionOutcome::Refused
-                        | SessionOutcome::Ended(DisconnectOutcome::Lost) => {
-                            // Accidental — try to reconnect once. Leave
+                        SessionOutcome::Refused => {
+                            log!("BLE: Connection refused, attempting reconnect");
+                            transition_after_disconnect(bonder);
+                        }
+                        SessionOutcome::Ended(DisconnectOutcome::Lost) => {
+                            // Accidental — keep trying to reconnect. Leave
                             // had_connection unchanged so the next iteration
-                            // runs Phase A.
+                            // runs Phase A, and mark the search as one for a
+                            // lost link so it does not stop at one burst.
                             log!("BLE: Connection lost, attempting reconnect");
+                            link_lost = true;
                             transition_after_disconnect(bonder);
                         }
                         SessionOutcome::Ended(DisconnectOutcome::SyncRequested) => {
@@ -288,6 +321,16 @@ pub async fn ble_task(
                         Err(embassy_time::TimeoutError) => continue,
                     };
 
+                    // A sync hold made while this window was already open
+                    // re-signals the mode we are in (the button task measures
+                    // every hold, so that hold-to-sleep works while
+                    // advertising). Left set, the connection below would read
+                    // it as a request made during setup and hang up on the
+                    // host that had just come to pair.
+                    if SYNC_MODE.signaled() {
+                        SYNC_MODE.wait().await;
+                    }
+
                     let outcome = handle_connection(
                         sd,
                         server,
@@ -337,9 +380,15 @@ pub async fn ble_task(
                         // link ended before a session ran on it — a replacement
                         // we never got to use. Same handling as a lost link, so
                         // the new host can come back.
-                        SessionOutcome::Refused
-                        | SessionOutcome::Ended(DisconnectOutcome::Lost) => {
+                        SessionOutcome::Refused => {
                             log!("BLE: Connection lost, attempting reconnect");
+                            transition_after_disconnect(bonder);
+                        }
+                        SessionOutcome::Ended(DisconnectOutcome::Lost) => {
+                            log!("BLE: Connection lost, attempting reconnect");
+                            // As in the reconnect arm: a lost link is searched
+                            // for longer than one burst.
+                            link_lost = true;
                             transition_after_disconnect(bonder);
                         }
                     }
@@ -603,8 +652,8 @@ async fn run_connection(
     // Run GATT server while connected. Two writes are acted on; everything
     // else the host writes is accepted and ignored.
     //
-    //  - The HID rumble Output report (Report ID 0x03): forward the commanded
-    //    intensity to the board's motor.
+    //  - The HID rumble Output report (Report ID 0x03): decode it into a
+    //    rumble request for the poll loop, which drives the motor and the pack.
     //  - The vendor LCD frame : hand the bytes to `host_lcd`, which
     //    copies them into a static and returns. No bus transaction, no await —
     //    this callback runs inside the GATT event dispatch and every Maple
@@ -613,14 +662,14 @@ async fn run_connection(
         crate::ble::hid::GamepadServerEvent::Hid(
             crate::ble::hid::HidServiceEvent::RumbleWrite(data),
         ) => {
-            // Xbox rumble report: byte 0 = enable mask, bytes 1..5 = motor
-            // magnitudes. Use the strongest commanded magnitude. ⚠ VERIFY layout.
-            let intensity = if data[0] != 0 {
-                data[1..5].iter().copied().max().unwrap_or(0)
-            } else {
-                0
-            };
-            crate::RUMBLE_LEVEL.signal(intensity);
+            // Xbox rumble report: byte 0 = enable mask, bytes 1..5 = the four
+            // motor magnitudes, each 0-100 (our own descriptor, `xbox_hid`,
+            // Logical Maximum 0x64); the strongest is the level. Only a
+            // `rumble-tune` bench build reads mask bit 7 as a tuning request.
+            crate::RUMBLE_LEVEL.signal(maple_protocol::motor_drive::decode_report(
+                &data,
+                cfg!(feature = "rumble-tune"),
+            ));
         }
         crate::ble::hid::GamepadServerEvent::Host(
             crate::ble::hid::HostServiceEvent::LcdFrameWrite(data),
@@ -884,12 +933,9 @@ async fn run_connection(
     // the POLL_PERIOD_MS docs in main.rs.
     Timer::after(Duration::from_millis(500)).await;
     if let Some(handle) = conn.handle() {
-        let conn_params = nrf_softdevice::raw::ble_gap_conn_params_t {
-            min_conn_interval: 7, // 8.75ms
-            max_conn_interval: 9, // 11.25ms — tightest ceiling of the options tried
-            slave_latency: 0,
-            conn_sup_timeout: 400, // 4000ms (within Apple's 2-6s window)
-        };
+        // 8.75–11.25 ms (the tightest ceiling of the options tried), latency 0,
+        // 4 s supervision timeout (within Apple's 2–6 s window).
+        let conn_params = crate::ble::softdevice::PREFERRED_CONN_PARAMS;
         // SAFETY: Connection handle is valid (checked above). conn_params is
         // a well-formed struct on the stack, passed as a const pointer.
         let rc = unsafe {
@@ -906,6 +952,22 @@ async fn run_connection(
         crate::publish_connparam_rc(rc);
         if rc != 0 {
             log!("BLE: Conn param update not queued, rc={}", rc);
+        }
+
+        // Diagnostic: have the SoftDevice keep a signal-strength figure for
+        // this link. The invalid threshold means it raises no event for it —
+        // the session tick below asks once a second instead, so the readout
+        // adds no wake-ups between connection events for the Maple poll to
+        // share its gap with.
+        #[cfg(feature = "link-debug")]
+        {
+            crate::LINK_RSSI.store(
+                maple_protocol::link_readout::RSSI_NONE,
+                core::sync::atomic::Ordering::Relaxed,
+            );
+            // SAFETY: Connection handle is valid (checked above); the call
+            // takes integers only. BLE_GAP_RSSI_THRESHOLD_INVALID is 0xFF.
+            let _ = unsafe { nrf_softdevice::raw::sd_ble_gap_rssi_start(handle, 0xFF, 0) };
         }
     }
 
@@ -1119,6 +1181,41 @@ async fn run_connection(
         tick = tick.wrapping_add(1);
         if tick.is_multiple_of(10) {
             bonder.save_sys_attrs(&conn);
+
+            #[cfg(feature = "link-debug")]
+            if let Some(handle) = conn.handle() {
+                let mut dbm: i8 = 0;
+                let mut channel: u8 = 0;
+                // SAFETY: Connection handle is valid (checked above); both
+                // out-pointers are to locals that outlive the call, which does
+                // not retain them.
+                let rc = unsafe {
+                    nrf_softdevice::raw::sd_ble_gap_rssi_get(handle, &raw mut dbm, &raw mut channel)
+                };
+                // Anything but success means no sample yet; keep the last one.
+                if rc == 0 {
+                    crate::LINK_RSSI.store(
+                        maple_protocol::link_readout::rssi_magnitude(dbm),
+                        core::sync::atomic::Ordering::Relaxed,
+                    );
+                }
+            }
+        }
+
+        // A host that refused the request above — Android does while it is
+        // still discovering services — never revisits it, and the session
+        // would run on the host's slow connect-time interval. Ask again, but
+        // only a link that is actually slow: see `conn_param_retry` for why
+        // macOS and BlueZ never get a second request. The retry asks for
+        // 11.25–15 ms, not the first request's 8.75–11.25 ms, which Android's
+        // 11.25 ms floor squeezes to a single value.
+        if maple_protocol::conn_param_retry::should_retry(
+            tick,
+            conn.conn_params().max_conn_interval,
+        ) {
+            if let Err(_e) = conn.set_conn_params(crate::ble::softdevice::RETRY_CONN_PARAMS) {
+                log!("BLE: Conn param retry not queued: {:?}", _e);
+            }
         }
 
         if bonder.save_owed() {
@@ -1137,6 +1234,12 @@ async fn run_connection(
         let _ = conn.disconnect();
         // Give the host time to process the disconnect
         Timer::after(Duration::from_millis(1000)).await;
+        // The readout shows the last reason a link ended; a sync hold ends
+        // one too, and leaving it out would show the reason before it.
+        #[cfg(feature = "link-debug")]
+        if let Some(reason) = conn.disconnect_reason() {
+            crate::record_link_reason(u8::from(reason));
+        }
         return SessionOutcome::Ended(DisconnectOutcome::SyncRequested);
     }
 
@@ -1157,6 +1260,10 @@ async fn run_connection(
     // else (timeout, error) is treated as accidental — eligible for auto retry.
     let reason = conn.disconnect_reason();
     log!("BLE: Disconnect reason = {:?}", reason);
+    #[cfg(feature = "link-debug")]
+    if let Some(reason) = reason {
+        crate::record_link_reason(u8::from(reason));
+    }
     SessionOutcome::Ended(match reason {
         Some(
             HciStatus::REMOTE_USER_TERMINATED_CONNECTION

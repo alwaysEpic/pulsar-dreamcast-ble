@@ -35,6 +35,8 @@ pub mod commands {
     /// two apart, which is why `block_read` checks the location as well as the
     /// command.
     pub const DATA_TRANSFER: u8 = 0x08;
+    /// Set condition — drive an output function (here: the vibration pack).
+    pub const SET_CONDITION: u8 = 0x0E;
 }
 
 /// Maple Bus function codes (device types).
@@ -43,6 +45,8 @@ pub mod functions {
     pub const CONTROLLER: u32 = maple_protocol::controller_state::CONTROLLER_FUNCTION;
     /// Memory card storage — the VMU's block-addressed flash.
     pub const STORAGE: u32 = 0x0000_0002;
+    /// Vibration pack (Jump Pack / Puru Puru).
+    pub const VIBRATION: u32 = maple_protocol::vibration::VIBRATION_FUNCTION;
 }
 
 /// Maple Bus addressing.
@@ -274,6 +278,53 @@ impl MapleHost {
 
         let response = bus.read_packet_bulk(self.timeout_us);
         matches!(response, Some(pkt) if pkt.command == commands::DEVICE_INFO_RESPONSE)
+    }
+
+    /// Ask the sub-peripheral at `addr` for its device info and return its
+    /// function bitmap, or `None` when it did not answer.
+    ///
+    /// How a slot other than the VMU's says what it is: the poll loop asks each
+    /// newly occupied one once and keeps the answer (`vibration::PackLink`).
+    pub fn sub_functions(&self, bus: &mut MapleBus, addr: u8) -> Option<u32> {
+        let packet = MaplePacket {
+            sender: addressing::HOST,
+            recipient: addr,
+            command: commands::DEVICE_INFO_REQUEST,
+            payload: Vec::new(),
+        };
+
+        bus.write_packet(&packet); // bit-bang, as the controller poll is
+
+        let pkt = bus.read_packet_bulk(self.timeout_us)?;
+        if pkt.command != commands::DEVICE_INFO_RESPONSE {
+            return None;
+        }
+        pkt.payload.first().copied()
+    }
+
+    /// Send one vibration condition word to the pack at `addr`; `true` when the
+    /// pack acknowledged it.
+    ///
+    /// `SET_CONDITION` on the vibration function. The word and its rules belong
+    /// to `maple_protocol::vibration::condition_word`. On hardware
+    /// a Sega pack spun and stopped, and
+    /// acknowledged 14 of 16 — an unanswered command is ordinary, which is why
+    /// the caller is told and not left to assume.
+    pub fn set_vibration(&self, bus: &mut MapleBus, addr: u8, word: u32) -> bool {
+        let mut payload: Vec<u32, 32> = Vec::new();
+        payload.push(functions::VIBRATION).ok();
+        payload.push(word).ok();
+        let packet = MaplePacket {
+            sender: addressing::HOST,
+            recipient: addr,
+            command: commands::SET_CONDITION,
+            payload,
+        };
+
+        bus.write_packet(&packet); // bit-bang, as the controller poll is
+
+        let response = bus.read_packet_bulk(self.timeout_us);
+        matches!(response, Some(pkt) if pkt.command == commands::ACK)
     }
 
     /// Write a framebuffer to the VMU LCD in slot 1.

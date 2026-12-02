@@ -31,6 +31,19 @@ pub mod guide_chord;
 pub mod host_vmu_io;
 // whether the pad is being used — the gate on serving block reads.
 pub mod input_idle;
+// when a link left on a slow interval is asked again for a fast one.
+// Host-tested here; `ble::task` owns the link and makes the request.
+pub mod conn_param_retry;
+// the `link-debug` readout: what the right stick shows, when, and how the
+// last disconnect reason survives sleep. Host-tested here; `ble::hid` and
+// `ble::task` gather the values and place the bytes.
+pub mod link_readout;
+// how long the unit stays findable after a link ends, and when it
+// sleeps. Host-tested here; `ble::task` owns the radio and acts on it.
+pub mod reconnect_window;
+// host rumble onto the CN3 motor: level to duty, the start kick, the bench
+// tuning channel. Host-tested; `board::pulsarv1::Rumble` plays the result.
+pub mod motor_drive;
 // when the HID notify loop gives up on a connection. Host-tested
 // here; `ble::task` owns the link and acts on the verdict.
 pub mod notify_budget;
@@ -45,10 +58,16 @@ pub mod read_pipeline;
 // the block-read cadence, its LCD-gap
 // deferral and the display hold. Host-tested; `maple::block_read` drives it.
 pub mod read_sched;
+// the stick's post-power-loss re-zero: rest in, a correction out.
+// Host-tested here; `main.rs` feeds it from the poll loop.
 pub mod remap;
+pub mod stick_zero;
 pub mod sync_hold;
 #[cfg(test)]
 mod test_wave;
+// host rumble onto a vibration pack: the level mapping, the condition word,
+// and which command is owed. Host-tested; `main.rs` gives each a quiet window.
+pub mod vibration;
 pub mod wire;
 // one block's write onto the VMU: phases, commit, read-back, the retry budget.
 // Host-tested; `maple::block_write` drives it.

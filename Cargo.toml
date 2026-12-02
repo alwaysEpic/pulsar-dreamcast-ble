@@ -122,8 +122,15 @@ embassy-futures = { git = "https://github.com/embassy-rs/embassy" }
 # event and resets the chip before `accept_write` ever runs. Measured on a
 # pulsarv1 unit at v245: writes to ~108 bytes are fine, 130 and 192 reset. Raising
 # att_mtu without raising this is the bug shipped and then chased.
-nrf-softdevice = { git = "https://github.com/embassy-rs/nrf-softdevice", features = ["s140", "nrf52840", "ble-peripheral", "ble-gatt-server", "ble-sec", "critical-section-impl", "evt-max-size-256"] }
-nrf-softdevice-s140 = { git = "https://github.com/embassy-rs/nrf-softdevice" }
+#
+# Pinned to a public fork of upstream `5949a5b` plus two commits: `5b9b12b`
+# (`set_preferred_phys`): upstream answers a peer's PHY request with the peer's
+# own preference and offers no hook, so holding 1M needs the crate changed;
+# and `bfa8d90` (`ble-phy-state`, off unless `link-debug` turns it
+# on): the SoftDevice cannot be asked which PHY a link is on, so the crate has
+# to keep what `BLE_GAP_EVT_PHY_UPDATE` reported.
+nrf-softdevice = { git = "https://github.com/alwaysEpic/nrf-softdevice-pulsar", rev = "bfa8d90f8ac6", features = ["s140", "nrf52840", "ble-peripheral", "ble-gatt-server", "ble-sec", "critical-section-impl", "evt-max-size-256"] }
+nrf-softdevice-s140 = { git = "https://github.com/alwaysEpic/nrf-softdevice-pulsar", rev = "bfa8d90f8ac6" }
 
 # Flash storage
 embedded-storage-async = "0.4.1"
@@ -204,6 +211,40 @@ connparam-debug = []
 # `hid_capture.py --pollperiod`:
 #   cargo build --release --no-default-features --features board-pulsarv1,rtt,seq-counter,poll-period-debug
 poll-period-debug = []
+
+# HID side-channel: right-stick bytes 4-7 carry the stick re-zero estimator's
+# last ended candidate: [4] duration in 1/4 s,
+# [5-6] implied offset as i8 (stick_x, stick_y — stick_y is HID X), [7] 0xD0 | flags (bit 0 production armed,
+# bit 1 adopted, bit 2 saturated, bit 3 toggles per publish). The estimator
+# itself is always compiled and its correction is applied; the
+# feature adds the channel and a 5 min re-arm timer so adoption is exercised
+# across a session — a debug build therefore adopts outside production's
+# arming window too. Mutually exclusive with the four channels above (same bytes).
+# Decode with `stick_zero_analyze.py --shadow`:
+#   cargo build --release --no-default-features --features board-pulsarv1,stick-zero-debug
+stick-zero-debug = []
+
+# Diagnostic: a link readout a player can read off any gamepad-tester page
+# While A+B+X+Y are held, the right stick steps through
+# eight pages: granted interval, PHY, the reason the last connection ended and
+# the signal strength the unit hears the host at. Released, the report is a
+# normal build's, so the unit can be played on. Encoding, gate and the retained
+# disconnect reason: `maple_protocol::link_readout`. Mutually exclusive with
+# the other right-stick channels. Read with a tester page, or
+# `hid_capture.py --link`:
+#   cargo build --release --no-default-features --features board-pulsarv1,link-debug
+link-debug = ["nrf-softdevice/ble-phy-state"]
+
+# Bench only, never in a release: the rumble Output report can override the
+# CN3 drive rule. With enable-mask bit 7 set, byte 1 is a raw
+# duty 0-255, the duration byte the PWM frequency in kHz (1-25), the start-delay
+# byte a pulse rate in Hz at 50 % on-time (0 = steady) and the loop-count byte
+# the start kick in 5 ms units. Without bit 7 the production rule runs, so a
+# normal host is unaffected. Sent by `scripts/rumble_send.py --raw-duty ...`.
+# Raw 255 is nearly 5 V across a 3 V
+# motor — the rule's cap does not apply here.
+#   cargo build --release --no-default-features --features board-pulsarv1,rumble-tune
+rumble-tune = []
 
 # Debug-only: DWT cycle-counter timing of the main poll loop, logged via RTT.
 # Attributes the per-poll time (get_condition vs VMU write vs rest). Needs rtt.
