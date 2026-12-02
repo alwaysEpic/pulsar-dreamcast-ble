@@ -19,6 +19,9 @@ hand-wired XIAO build and the Pulsar v1 carrier are different shapes inside.
 > **without** it. Treat those STLs as the source of truth for that variant.
 
 Every Pulsar-fit family shares the same `pulsar_vmu_button_plunger.stl`.
+Its tip stands 0.80 mm proud of the rear face. The earlier, shorter plunger (0.30 mm
+proud) is kept once, loose at the top of `Edited_VMU_stls/`, as
+`pulsar_vmu_button_plunger_short_0.30mm.stl` — it drops into any of the three families.
 
 ## Contents
 

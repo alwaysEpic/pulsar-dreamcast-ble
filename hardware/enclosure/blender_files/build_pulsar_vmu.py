@@ -311,7 +311,7 @@ bore = cyl('CUT_bore', SWX, SWY, 1.30, OUTER - 0.6, FLOORZ + 0.5, seg=48)
 bore.display_type = 'WIRE'
 boolean('VMU_RearShell', 'CUT_bore')
 
-parts = [cyl('p_shaft',  SWX, SWY, 1.10, OUTER - 0.30, FLOORZ + 0.10, 48),
+parts = [cyl('p_shaft',  SWX, SWY, 1.10, OUTER - 0.80, FLOORZ + 0.10, 48),  # tip 0.80 proud (was 0.30)
          cyl('p_flange', SWX, SWY, 2.50, FLOORZ + 0.10, FLOORZ + 1.10, 48),
          cyl('p_post',   SWX, SWY, 1.30, FLOORZ + 1.10, SW_TOP - 0.20, 48)]
 bpy.ops.object.select_all(action='DESELECT')
