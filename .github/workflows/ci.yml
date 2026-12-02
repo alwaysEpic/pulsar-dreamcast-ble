@@ -25,11 +25,19 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # `poll-period-debug` is implied by no board and built by no release
-        # variant, so without its own entry here `src/poll_period.rs` is never
-        # compiled in CI and rots unnoticed. Mirrors scripts/ci.sh.
+        # The debug features are implied by no board and built by no release
+        # variant, so without their own entries here the code behind them is
+        # never compiled in CI and rots unnoticed. Mirrors scripts/ci.sh.
         features:
-          [board-dk, board-xiao, board-pulsarv1, "board-pulsarv1,poll-period-debug"]
+          [
+            board-dk,
+            board-xiao,
+            board-pulsarv1,
+            "board-pulsarv1,poll-period-debug",
+            "board-pulsarv1,link-debug",
+            "board-pulsarv1,stick-zero-debug",
+            "board-pulsarv1,rumble-tune",
+          ]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -68,6 +76,10 @@ jobs:
       # card fingerprint, the same contract the dongle is held to. Stdlib-only
       # at import (bleak loads lazily), so the same pytest install covers it.
       - run: pytest tests/vmu_read -v
+      # The rumble sender's unit selection and report layout: an address picks
+      # its own controller whatever hidapi's list order, and the tuning report
+      # is the one `motor_drive::decode_report` reads. Stdlib-only at import.
+      - run: pytest tests/rumble_send -v
 
   test:
     name: Test (maple-protocol)
@@ -91,6 +103,9 @@ jobs:
     name: Build (${{ matrix.features }})
     runs-on: ubuntu-latest
     strategy:
+      # Each board's build answers for itself. With the default fail-fast, one
+      # board's red timing check cancels the other boards' builds.
+      fail-fast: false
       matrix:
         features: [board-dk, board-xiao, board-pulsarv1]
     steps:

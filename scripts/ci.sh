@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pre-commit quality checks for embedded_dreamcast
+# Pre-commit quality checks for the Pulsar firmware
 # Run this before committing to catch issues early.
 
 set -e
@@ -71,6 +71,27 @@ echo "=== Clippy (board-pulsarv1 + poll-period-debug) ==="
 cargo clippy --no-default-features --features board-pulsarv1,poll-period-debug -- -D warnings \
     && pass "clippy (poll-period-debug)" || fail "clippy (poll-period-debug)"
 
+# Same reason for `link-debug`: its code is in `ble::hid`, `ble::task` and
+# `lib.rs` behind the feature, and nothing else compiles it.
+echo ""
+echo "=== Clippy (board-pulsarv1 + link-debug) ==="
+cargo clippy --no-default-features --features board-pulsarv1,link-debug -- -D warnings \
+    && pass "clippy (link-debug)" || fail "clippy (link-debug)"
+
+# The same for `rumble-tune`: a bench-only feature no release build enables, so
+# the tuning channel's half of `Rumble` is compiled here or nowhere.
+echo ""
+echo "=== Clippy (board-pulsarv1 + rumble-tune) ==="
+cargo clippy --no-default-features --features board-pulsarv1,rumble-tune -- -D warnings \
+    && pass "clippy (rumble-tune)" || fail "clippy (rumble-tune)"
+
+# And for `stick-zero-debug`: the channel, its re-arm timer and the bookkeeping
+# beside them in `lib.rs` and `main.rs` are behind the feature.
+echo ""
+echo "=== Clippy (board-pulsarv1 + stick-zero-debug) ==="
+cargo clippy --no-default-features --features board-pulsarv1,stick-zero-debug -- -D warnings \
+    && pass "clippy (stick-zero-debug)" || fail "clippy (stick-zero-debug)"
+
 ELF="target/thumbv7em-none-eabihf/release/pulsar-dreamcast-ble"
 
 # Build each release variant and verify its timing invariants (the RX capture
@@ -86,7 +107,10 @@ build_and_check() {
     local label="$1" features="$2" mode="${3:-cpu}"
     echo ""
     echo "=== Build: $label ==="
+    # `--target-dir` is explicit so the ELF checked below is the one this
+    # build wrote, whatever CARGO_TARGET_DIR says in the calling shell.
     cargo build --release --no-default-features --features "$features" \
+        --target-dir target \
         && pass "build ($label)" || fail "build ($label)"
     ./scripts/check_timing_invariants.sh "$ELF" "$label" "$mode" \
         && pass "timing invariants ($label)" || fail "timing invariants ($label)"

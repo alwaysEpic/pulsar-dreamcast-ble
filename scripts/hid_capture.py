@@ -122,13 +122,15 @@ def open_device(args):
     devs = find_devices()
     chosen = None
     for d in devs:
+        if args.path and d["path"].decode(errors="replace") != args.path:
+            continue
         if args.vid and d["vendor_id"] != args.vid:
             continue
         if args.pid and d["product_id"] != args.pid:
             continue
         if args.name and args.name.lower() not in (d.get("product_string") or "").lower():
             continue
-        if args.vid or args.pid or args.name or looks_like_gamepad(d):
+        if args.path or args.vid or args.pid or args.name or looks_like_gamepad(d):
             chosen = d
             break
     if chosen is None:
@@ -137,10 +139,31 @@ def open_device(args):
         return None
     print(f"Opening {chosen['vendor_id']:04x}:{chosen['product_id']:04x} "
           f"\"{chosen.get('product_string') or '?'}\"")
+    share_device_on_macos(hid)
     h = hid.device()
     h.open_path(chosen["path"])
     h.set_nonblocking(True)
     return h
+
+
+def share_device_on_macos(hid) -> None:
+    """Open the pad alongside the game instead of taking it away.
+
+    hidapi on macOS opens every device with kIOHIDOptionsTypeSeizeDevice by default, so a
+    capture silently steals the pad from whatever is being played (the
+    game goes dead the moment the capture starts). The cython binding does not expose the
+    toggle, but the extension exports the C symbol, so reach it through ctypes. Read-only
+    sniffing is all this script needs.
+    """
+    if sys.platform != "darwin":
+        return
+    import ctypes
+    try:
+        lib = ctypes.CDLL(hid.__file__)
+        lib.hid_darwin_set_open_exclusive(0)
+    except (OSError, AttributeError) as e:
+        print(f"  ⚠ could not make the HID open non-exclusive ({e}); the capture will "
+              "steal the pad from any game while it runs", file=sys.stderr)
 
 
 def parse_report(data: list[int], report_id: int) -> bytes | None:
@@ -845,6 +868,63 @@ def analyze_connparam(samples):
     return {"timeline": timeline, "non_magic": non_magic, "total": len(samples)}
 
 
+# link-debug channel (maple-protocol/src/link_readout.rs — change both together).
+LINK_PAGES = 8
+LINK_MARKER = 0xA
+LINK_REASONS = {
+    0x00: "none recorded", 0x08: "connection timeout", 0x13: "host ended it",
+    0x14: "host ended it: low resources", 0x15: "host ended it: power off",
+    0x16: "ended by the unit", 0x22: "LL response timeout", 0x28: "instant passed",
+    0x2A: "different transaction collision", 0x3B: "unacceptable connection parameters",
+    0x3D: "MIC failure", 0x3E: "failed to be established",
+    0xFF: "a reason with no retained slot (the unit slept since)",
+}
+LINK_PHY = {0: "1M (never changed)", 1: "1M", 2: "2M", 3: "Coded"}
+
+
+def link_level(axis: int):
+    """Inverse of `link_readout::level_to_axis`; None if `axis` is not a level."""
+    for level in range(16):
+        tenths = level - 10 if level < 8 else level - 5
+        if 32768 + int(tenths * 32767 / 10) == axis:
+            return level
+    return None
+
+
+def analyze_link(samples):
+    """Decode the `link-debug` readout from the right-stick bytes (4-7).
+
+    The readout is shown only while A+B+X+Y are held, one page a second:
+    right-stick Y is the page (0-7), X that page's hex digit. Returns the last
+    digit seen on each page plus how many reports carried the readout.
+
+    Signal strength is the one value that changes from pass to pass, so its
+    two pages (6, 7) are taken only as a pair from the same pass: a capture
+    that stops after a new page 6 keeps the last complete pair instead of
+    joining that digit to the previous pass's page 7.
+    """
+    digits, shown, odd, rssi_high = {}, 0, 0, None
+    for _, p in samples:
+        rx = p[4] | (p[5] << 8)
+        ry = p[6] | (p[7] << 8)
+        if rx == 0x8000 and ry == 0x8000:
+            continue
+        digit, page = link_level(rx), link_level(ry)
+        if digit is None or page is None or page >= LINK_PAGES:
+            odd += 1
+            continue
+        shown += 1
+        if page == 6:
+            rssi_high = digit
+        elif page == 7:
+            if rssi_high is not None:
+                digits[6], digits[7] = rssi_high, digit
+        else:
+            rssi_high = None
+            digits[page] = digit
+    return {"digits": digits, "shown": shown, "odd": odd, "total": len(samples)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true", help="list HID devices and exit")
@@ -873,8 +953,11 @@ def main() -> int:
     ap.add_argument("--debug", action="store_true",
                     help="print the first raw reads (len/id/hex) to diagnose the report format")
     ap.add_argument("--dump-raw", type=pathlib.Path, metavar="PATH",
-                    help="write every parsed report as JSONL (t, seq, lx, ly) for offline "
+                    help="write every parsed report as JSONL (t, seq, lx, ly, lt, rt, hat, btn) for offline "
                          "gap classification — seq is byte 15 bits 1-7 (seq-counter builds)")
+    ap.add_argument("--link", action="store_true",
+                    help="decode the link readout (link-debug build; hold A+B+X+Y "
+                         "for the whole capture, 10 s is one full pass)")
     ap.add_argument("--connparam", action="store_true",
                     help="decode BLE connection parameters (connparam-debug build)")
     ap.add_argument("--gauge", action="store_true",
@@ -888,6 +971,9 @@ def main() -> int:
     ap.add_argument("--vid", type=lambda x: int(x, 0), help="vendor id, e.g. 0x045e")
     ap.add_argument("--pid", type=lambda x: int(x, 0), help="product id")
     ap.add_argument("--name", help="substring match on product name")
+    # Two Pulsars on one host share VID, PID and name, and the first match wins —
+    # the path is the only thing that tells them apart (see --list --verbose).
+    ap.add_argument("--path", help="exact HID path, e.g. DevSrvsID:4294967296")
     args = ap.parse_args()
 
     if args.list:
@@ -937,6 +1023,10 @@ def main() -> int:
                         "seq": (p[15] >> 1) & 0x7F,
                         "lx": int.from_bytes(p[0:2], "little"),
                         "ly": int.from_bytes(p[2:4], "little"),
+                        "lt": int.from_bytes(p[8:10], "little"),
+                        "rt": int.from_bytes(p[10:12], "little"),
+                        "hat": p[12] & 0x0F,
+                        "btn": int.from_bytes(p[13:15], "little"),
                         # right-stick bytes: debug side-channels (gauge-debug /
                         # connparam-debug / maple-fail-debug) or 0x8000/0x8000
                         "b4": p[4], "b5": p[5], "b6": p[6], "b7": p[7],
@@ -1102,6 +1192,36 @@ def main() -> int:
                   "consumed a seq — so --seq read 29.7 % 'loss' at a perfectly healthy 66 Hz "
                   "(run #44) and Hz/IQR could not fail at all (v297 run #200). On a capture "
                   "from one of those builds, judge neither.")
+
+    if args.link:
+        k = analyze_link(samples)
+        d = k["digits"]
+        print("\n── Link readout (bytes 4-7 — requires a link-debug build, A+B+X+Y held) ──")
+        if not k["shown"]:
+            print(f"  no readout in {k['total']} report(s): the right stick stayed at centre.")
+            print("  Hold A+B+X+Y for the whole capture (it appears after 1 s), on a build")
+            print("  made with --features link-debug.")
+        else:
+            if k["odd"]:
+                print(f"  ⚠ {k['odd']} report(s) had a right stick that is neither centre nor a level")
+            missing = [pg for pg in range(LINK_PAGES) if pg not in d]
+            if missing:
+                print(f"  ⚠ page(s) {missing} not seen — capture at least 10 s with the chord held")
+            print(f"  digits by page: {' '.join(f'{d[pg]:X}' if pg in d else '?' for pg in range(LINK_PAGES))}"
+                  f"   ({k['shown']} report(s))")
+            if d.get(0) is not None and d[0] != LINK_MARKER:
+                print(f"  ⚠ page 0 reads {d[0]:X}, not the marker {LINK_MARKER:X}: do not trust the rest")
+            if 1 in d and 2 in d:
+                iv = (d[1] << 4) | d[2]
+                print("    interval : " + ("above 318.75 ms" if iv == 0xFF else f"{iv * 1.25:.2f} ms ({iv} units)"))
+            if 3 in d:
+                print(f"    PHY      : tx {LINK_PHY[d[3] & 3]}, rx {LINK_PHY[(d[3] >> 2) & 3]}")
+            if 4 in d and 5 in d:
+                rs = (d[4] << 4) | d[5]
+                print(f"    last end : 0x{rs:02X} ({LINK_REASONS.get(rs, 'see the HCI error codes')})")
+            if 6 in d and 7 in d:
+                ss = (d[6] << 4) | d[7]
+                print("    RSSI     : " + ("not measured yet" if ss == 0xFF else f"-{ss} dBm at the unit"))
 
     if args.connparam:
         c = analyze_connparam(samples)
