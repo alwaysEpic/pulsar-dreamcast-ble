@@ -5,7 +5,7 @@ The development path. A Nordic nRF52840-DK, a breadboard, two resistors and a be
 cable rather than cutting the controller's own.
 
 This is the board to use when you want to read RTT logs, attach a debugger, or work on the
-firmware. It is not a board to play on: it has no battery, no rumble, and it halts where
+firmware. It is not a board to play on: it has no battery, no motor output, and it halts where
 the other boards sleep.
 
 Other paths: [the hand-wired XIAO build](xiao.md) (the one you can actually play on) ·
@@ -31,11 +31,11 @@ Other paths: [the hand-wired XIAO build](xiao.md) (the one you can actually play
 
 ## 2. Wiring
 
-Identify the five conductors **with a multimeter** before connecting anything — the colour
+Identify the five conductors **with a multimeter** before connecting anything — the color
 table is the canonical Maple pinout, not a promise about your cable. The full procedure is
 in [the XIAO guide §2](xiao.md#2-identify-the-cable-conductors) and applies unchanged here.
 
-| Cable pin | Typical colour | Function | Goes to |
+| Cable pin | Typical color | Function | Goes to |
 |---|---|---|---|
 | 1 | Red | SDCKA | DK **P0.05** |
 | 2 | Blue | +5 V | external 5 V supply |
@@ -43,7 +43,7 @@ in [the XIAO guide §2](xiao.md#2-identify-the-cable-conductors) and applies unc
 | 4 | Green | Sense (tied to ground) | GND |
 | 5 | White | SDCKB | DK **P0.06** |
 
-> **Note the pin difference.** SDCKB is **P0.06** on the DK but **P0.03** on the XIAO. The
+> **The pins differ.** SDCKB is **P0.06** on the DK but **P0.03** on the XIAO. The
 > DK's P0.06 is otherwise the UART TX pin; the firmware takes it over.
 
 Both data lines need a **10 kΩ pull-up to 3.3 V**, taken from the DK's 3.3 V rail — not
@@ -135,13 +135,13 @@ boost to gate, so you do not have to pair first.
 
 ## 6. What behaves differently here
 
-Worth knowing before you file a bug against the DK:
+Read this before you file a bug against the DK:
 
 - **It halts instead of sleeping.** The sleep paths that put the other boards into System
   Off stop the DK where it stands. Reset to recover.
 - **No battery, no gauge.** Battery reporting is absent, not zero — hosts show no battery
   level.
-- **No rumble.** There is no motor output on the kit.
+- **No motor output, so no rumble.** The host's rumble commands arrive and have no effect.
 - **The OTA update gesture does nothing useful.** Wireless update is a Pulsar v1 feature;
   reflash the DK with the probe.
 - **RTT is always on**, which costs a little timing margin the production builds do not
@@ -158,7 +158,7 @@ Worth knowing before you file a bug against the DK:
 
 `ci.sh` also runs `check_timing_invariants.sh` against each built ELF, which reads the
 compiled binary and fails if the pinned RX sampling loop has moved or lost its alignment.
-If you touch anything under `src/maple/`, expect that check to have an opinion.
+If you touch anything under `src/maple/`, expect that check to flag the change.
 
 Background reading:
 

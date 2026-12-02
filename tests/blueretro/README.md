@@ -1,6 +1,6 @@
 # BlueRetro mapping harness
 
-Software regression test for how a **BlueRetro** adapter maps our controller —
+Software regression test for how a **BlueRetro** adapter maps the controller —
 no nRF hardware required. It exists to catch the class of bug in
 [issue #2](https://github.com/alwaysEpic/pulsar-dreamcast-ble/issues/2)
 (`START`/`X`/`Y` landing on the wrong Dreamcast functions) *before* flashing.
@@ -15,14 +15,14 @@ bytes and read back every pipeline stage (`wireless_input` → `generic_input` �
 
 `pytest_pulsar_dreamcast.py`:
 
-1. advertises the name our `PROFILE_XBOX` uses (`Xbox Wireless Controller`),
-2. sends BlueRetro the exact `HID_REPORT_DESCRIPTOR_XBOX` our firmware serves,
+1. advertises the name `PROFILE_XBOX` uses (`Xbox Wireless Controller`),
+2. sends BlueRetro the exact `HID_REPORT_DESCRIPTOR_XBOX` the firmware serves,
 3. feeds the exact 16-byte reports `GamepadReport::to_bytes_ms` produces for each
    physical button,
 4. asserts each one decodes to the same BlueRetro-generic button a genuine Xbox
    One S BLE controller produces (BlueRetro's own `device_data/xbox.py`).
 
-If our descriptor doesn't parse the way the real Xbox descriptor does, the
+If the descriptor does not parse the way the real Xbox descriptor does, the
 buttons mis-map here exactly as they do on a real Dreamcast.
 
 ## Fixtures are generated, not hand-written
@@ -62,12 +62,12 @@ docker run --rm -it -v "$PWD:/br" -v "/path/to/pulsar:/pulsar" \
 
 - `test_harness_control_reference_xbox` — **baseline.** Runs the button assertions
   against BlueRetro's own reference Xbox descriptor (imported from their suite).
-  Must be green; if it's red the harness is wired wrong, not our descriptor.
+  Must be green; if it's red the harness is wired wrong, not the descriptor.
 - `test_pulsar_xbox_buttons_mapping` — every face/shoulder/system button (the issue).
 - `test_pulsar_xbox_dpad_mapping` — hat switch → D-pad directions (`hat_to_ld_btns`).
 - `test_pulsar_xbox_axes_scaling` — sticks (unsigned 0-65535, center 32768) and
   triggers (0-1023); guards the signed-`Logical Maximum` stick regression and
-  confirms our Rx/Ry + Z/Rz usages land on the expected axes.
+  confirms the Rx/Ry + Z/Rz usages land on the expected axes.
 - `test_pulsar_generic_buttons_probe` — `xfail`-tolerant characterization of the Generic
   profile (contiguous layout, Steam/PC target) on BlueRetro. XFAIL = mis-maps as
   expected; XPASS = it happens to work, revisit.
@@ -82,5 +82,5 @@ working as intended; it goes green once the descriptor is fixed.
   against the matching container tag.
 - The Generic profile's real target (Steam Deck / kernel / xpadneo) is a *different*
   parser, better covered by a `hid-tools`/`uhid` virtual-device layer (future).
-- No `dc.py` exists upstream, so DC *wired output* isn't modelled — we assert at
+- No `dc.py` exists upstream, so DC *wired output* is not modeled — the tests assert at
   `generic_input`, which is where mapping correctness is decided.

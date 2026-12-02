@@ -59,13 +59,13 @@ this is a reference rather than a shopping list.
 | MCU | Seeed XIAO nRF52840 | Same module, socketed onto the carrier instead of perfboard |
 | Charge, boost, gauge | IP5306 PMIC | Replaces the Pololu boost + BQ25101 charger + ADC divider with one part. Provides the 5 V controller rail and a four-level fuel gauge over I²C |
 | Status and battery | 5× WS2812 chain | Replaces the single onboard RGB. LED 0 is status, LEDs 1–4 are the battery gauge |
-| Haptics | ERM motor via transistor | New — the DIY build has no rumble |
+| Haptics | ERM motor via transistor | New — the DIY build has no motor output |
 | Controller | JST PH 2.0 mm, 5-pin | Maple cable: SDCKA, SDCKB, 5 V, ground |
 | Battery | JST PH 2.0 mm, 2-pin | LiPo cell. PH rather than a smaller series because charge and boost currents exceed the 1 A rating of the finer pitches |
 | Rumble motor | JST PH 2.0 mm, 2-pin | Motor lead, with a flyback diode |
 
 What this changes in practice, versus the XIAO build: a four-level gauge instead of a
-continuous voltage estimate, a battery bar instead of a status-only LED, working rumble, and
+continuous voltage estimate, a battery bar instead of a status-only LED, and
 wireless firmware updates instead of USB drag-and-drop. Everything about how it plays is the
 same. Pin assignments for all three boards are in [pin mapping](pin_mapping.md).
 

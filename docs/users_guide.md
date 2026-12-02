@@ -17,7 +17,7 @@ it says so.
 | What it is | The designed carrier board, with a XIAO nRF52840 module mounted on it | A XIAO nRF52840 wired up by hand on perfboard or a breadboard | Nordic nRF52840-DK dev kit |
 | Status light | 5-LED bar: LED 0 status, LEDs 1–4 battery | The XIAO's onboard RGB (one LED) | Discrete kit LEDs |
 | Battery gauge | IP5306 fuel gauge, four levels | Voltage estimate from the battery ADC | None — no battery |
-| Rumble | Motor output (CN3), **no motor fitted as shipped** | No | No |
+| Rumble | Via the rumble connector (CN3) | None | None |
 | Charging | Onboard, USB-C | Onboard, via the XIAO's USB-C | Not applicable |
 | Firmware update | Wireless (OTA) | USB drag-and-drop (UF2) | Debug probe |
 | Sleep | Deep sleep (System Off) | Deep sleep (System Off) | Halts instead of sleeping |
@@ -38,11 +38,11 @@ carrier adds power management, the LED bar, and the motor output around it.
 > The moment your host connects, the VMU chirps as it powers up and the status light goes
 > green. So on this board, expect to pair *first* and see the controller come alive
 > *after*, which is the reverse of steps 1 and 2 above.
-3. The adapter automatically enters **pairing mode** on first boot (since no device is bonded yet). It will be discoverable for 60 seconds.
+3. The adapter automatically enters **pairing mode** on first boot (since no device is bonded yet). It is discoverable for 60 seconds.
 4. On your host device, open Bluetooth settings and look for **"Xbox Wireless Controller"**.
-5. Select it to pair. The LED will turn solid to indicate a connection.
+5. Select it to pair. The status light turns solid to indicate a connection.
 
-That's it! The adapter remembers your device and will reconnect automatically in the future.
+The adapter remembers your device and reconnects automatically.
 
 ## Reconnecting
 
@@ -50,13 +50,33 @@ After the first pairing, the adapter reconnects automatically:
 
 1. Power on the adapter.
 2. Turn on Bluetooth on your host device.
-3. The adapter will find and connect to your previously paired device within a few seconds.
+3. The adapter finds and connects to your previously paired device within a few seconds.
 
-No need to re-pair each time.
+You do not need to pair again each time.
 
-A short drop — walking to the edge of range, a host that blinks its Bluetooth — does not
-power-cycle the controller. The adapter keeps the controller, VMU and rumble pack powered for
+A short drop — walking to the edge of range, a host that briefly turns its Bluetooth off — does not
+power-cycle the controller. The adapter keeps the controller and VMU powered for
 10 seconds after the link drops, so a quick reconnect picks up where it left off.
+
+If the connection is lost unexpectedly (for example, the controller moves out of range),
+the adapter searches for the host for **3 minutes** and reconnects automatically. After the
+first 10 seconds the adapter powers down the controller, so the controller restarts when
+the connection returns.
+
+### If the stick pulls to one side
+
+A Dreamcast controller calibrates its stick's center when it powers on. If you are touching
+the stick at that moment (for example, when the adapter reconnects during a game), the
+stick pulls to one side.
+
+To fix it, release the stick and all buttons for about **15 seconds**. The adapter corrects
+the center automatically.
+
+Limitations:
+
+- The correction applies only in the first 10 minutes after the controller powers on.
+- Stick travel on one side stays slightly reduced until the controller next powers on with
+  the stick untouched.
 
 ## Button Mapping
 
@@ -79,7 +99,7 @@ The Dreamcast controller has one analog stick, which maps to the left stick. The
 
 ### Guide / Xbox Button (chord)
 
-The Dreamcast pad has no Guide button, so it's a chord: **pull Left Trigger + Right Trigger and hold Start together (about a third of a second).** This sends the **Guide (Xbox) button** — e.g. it opens the **Steam overlay** / Big Picture, or the Xbox Game Bar.
+The Dreamcast controller has no Guide button, so it's a chord: **pull Left Trigger + Right Trigger and hold Start together (about a third of a second).** This sends the **Guide (Xbox) button** — for example, it opens the **Steam overlay** / Big Picture, or the Xbox Game Bar.
 
 - It's deliberately a *hold* so it won't fire by accident during play, and it's kept off the face buttons so it never collides with the Dreamcast/GDEMU `A+B+X+Y+Start` reset combo. While held, the triggers and Start are suppressed so the host sees only Guide.
 - The chord works on **both profiles.** On **Xbox** it's the real native Guide button (the Steam overlay opens automatically). On **Dreamcast** it comes through as a plain **Button 11** — bind that to "Guide" in Steam Input (or your host's controller settings) if you want the overlay shortcut there.
@@ -89,11 +109,11 @@ The Dreamcast pad has no Guide button, so it's a chord: **pull Left Trigger + Ri
 | Action | Result |
 |---|---|
 | Short press | Wake / request reconnect |
-| Hold 2s | Pairing mode (60s) — keeps the current bond until a new host pairs. Refused while a [VMU save](#host-programs-the-screen-and-your-saves) is being written |
+| Hold about 3s | Pairing mode (60s) — keeps the current bond until a new host pairs. Refused while a [VMU save](#host-programs-the-screen-and-your-saves) is being written |
 | Hold 3.5s **+ controller Start** | Firmware update mode (OTA) — *Pulsar v1 only*. Refused while a [VMU save](#host-programs-the-screen-and-your-saves) is being written |
 | Tap, tap, then hold 3.5s | Same update mode, **no controller needed** — *Pulsar v1 only* |
 | **Tap once, then hold 3.5s** | **Browser configuration mode** — [remap buttons](#remapping-buttons-from-your-browser). Refused while a [VMU save](#host-programs-the-screen-and-your-saves) is being written |
-| Hold 7s | Sleep — shows `BYE`, releases into deep sleep (the DK halts instead). Waits for any [VMU save still being written](#host-programs-the-screen-and-your-saves) |
+| Hold about 10s | Sleep — shows `BYE`, releases into deep sleep (the DK halts instead). Waits for any [VMU save still being written](#host-programs-the-screen-and-your-saves) |
 | Hold 15s | Sleep **now**, even mid-save — the blocks not yet written are lost |
 | Triple-press | Switch profile (Xbox ⇄ Dreamcast) and reboot. Refused while a [VMU save](#host-programs-the-screen-and-your-saves) is being written |
 
@@ -111,7 +131,7 @@ The second route needs no controller at all: **tap the sync button twice, then h
 This gesture is for **Pulsar v1**, which updates wirelessly. On a XIAO or DK build the gesture does nothing useful — those boards are reflashed over USB or a probe instead. See [Updating the firmware](#updating-the-firmware).
 
 Entering pairing mode does **not** forget the host you already have. Change your mind — let
-the 60 seconds lapse, or just walk away — and the adapter goes back to the host it was paired
+the 60 seconds lapse, or walk away — and the adapter goes back to the host it was paired
 with and reconnects as though nothing happened. The bond is replaced only once a new host
 actually finishes pairing.
 
@@ -123,18 +143,18 @@ already has; if it keeps interrupting, turn its Bluetooth off until the new host
 **If the computer forgets the adapter first**, the adapter does not know: it still holds its
 side of the pairing and keeps quietly trying to reconnect to a device that has stopped
 answering, then sleeps to save battery. It will **not** re-appear in the Bluetooth list on its
-own. Hold sync for 2 seconds to offer it up again — and start the computer's scan *before* the
+own. Hold sync for about 3 seconds to offer it up again — and start the computer's scan *before* the
 gesture, because the adapter is only discoverable for 60 seconds after it.
 
 ### Profiles
 
-Two identities, switchable with a triple-press. **Use Xbox by default** — it now works essentially everywhere tested: macOS (browser + Steam), Windows (+ Steam), Linux (xpadneo), BlueRetro, and BLE receivers.
+Two identities, switchable with a triple-press. **Use Xbox by default** — it works essentially everywhere tested: macOS (browser + Steam), Windows (+ Steam), Linux (xpadneo), Steam Deck, Batocera, Nintendo Switch 2 (docked, through an 8BitDo USB Wireless Adapter 2), BlueRetro, and BLE receivers.
 
-The **Dreamcast** profile is **not** a Dreamcast-controller emulation — it's just a plain, **generic BLE HID gamepad**; the only "Dreamcast" thing about it is the Bluetooth name. Pick it if you'd rather not present as an Xbox controller (e.g. to avoid Xbox button prompts in games) or for a host that prefers a neutral HID gamepad.
+The **Dreamcast** profile is **not** a Dreamcast-controller emulation — it's a plain, **generic BLE HID gamepad**; the only "Dreamcast" thing about it is the Bluetooth name. Pick it if you'd rather not present as an Xbox controller (e.g. to avoid Xbox button prompts in games) or for a host that prefers a neutral HID gamepad.
 
 | Profile | Best for | Bluetooth name |
 |---|---|---|
-| **Xbox** (default) | macOS (browser + Steam), Windows (+ Steam), Linux (xpadneo), BlueRetro, iBlueControlMod / BLE receivers — anything that recognizes an Xbox controller | Xbox Wireless Controller |
+| **Xbox** (default) | macOS (browser + Steam), Windows (+ Steam), Linux (xpadneo), Steam Deck, Batocera, Switch 2 (docked, via 8BitDo USB Wireless Adapter 2), BlueRetro, iBlueControlMod / BLE receivers — anything that recognizes an Xbox controller | Xbox Wireless Controller |
 | **Dreamcast** | A plain, generic BLE HID gamepad (neutral identity — only the Bluetooth name is Dreamcast-branded) — Android, simple HID consumers, or hosts where you'd rather not present as Xbox | Dreamcast Wireless Controller |
 
 After switching, forget the adapter on your host and pair again so it picks up the new HID layout. The profile is saved to flash.
@@ -142,7 +162,7 @@ After switching, forget the adapter on your host and pair again so it picks up t
 ## Remapping Buttons From Your Browser
 
 **Firmware 243 or later.** You can change what every Dreamcast control sends. The saved map
-lives on the adapter, applies to **both profiles**, and follows the controller to every host
+lives on the adapter, applies to **both profiles**, and follows the adapter to every host
 you pair with — there is nothing to install on the host and nothing to re-do when you switch
 computers.
 
@@ -193,8 +213,11 @@ The adapter draws on the VMU LCD while connected — a profile splash on every c
 
 The profile splash holds for ~30 seconds after connect, then transitions to the rotating pulsar with battery indicator.
 
+**VMU Pro:** a community tester on v0.6.0 has confirmed the VMU Pro shows Pulsar's display. Reading
+and writing saves on it through Pulsar has not been tested yet.
+
 > **Battery note:** the VMU advances the pulsar animation about 4 times per second (every
-> ~260 ms), plus extra writes on splash transitions. This costs roughly 5–10% of battery life vs. running with no LCD activity. Worth it for the visual feedback, but worth knowing.
+> ~260 ms), plus extra writes on splash transitions. This costs roughly 5–10% of battery life vs. running with no LCD activity.
 
 ### Host programs: the screen and your saves
 
@@ -209,18 +232,18 @@ What you will notice when a program uses it:
 
 - **Its screen wins.** A host's frame replaces the pulsar while that host is connected, and
   the adapter's own animation returns when the link drops.
-- **Reads wait for you to put the pad down.** The card is only read while the controller has
+- **Reads wait for you to put the controller down.** The card is only read while the controller has
   been untouched for about a second, so a transfer never costs you an input mid-game.
 - **Saves show a disk icon.** While a save is being written to the card, a small disk icon
   sits in the top-left corner of the LCD and the status LED turns amber
   ([LED Indicators](#led-indicators)). **Don't pull the VMU while it's showing.**
 - **Saves finish before sleep.** A save already accepted keeps being written for up to 30
-  seconds if the link drops, and the 7-second sleep hold waits for it — `BYE` appears once
+  seconds if the link drops, and the sleep hold waits for it — `BYE` appears once
   the card is up to date. Hold for 15 seconds to sleep regardless; the blocks not yet
-  written are lost. The 2-second pairing hold, the update and configuration gestures and the
+  written are lost. The pairing hold, the update and configuration gestures and the
   profile triple-press are all refused until the save is done.
 - **Only your paired host gets in.** While the adapter is paired, another device that tries
-  to pair with it is disconnected. To pair something new, hold sync for 2 seconds first.
+  to pair with it is disconnected. To pair something new, hold sync for about 3 seconds first.
 
 ## Battery & Charging
 
@@ -234,7 +257,7 @@ How the level is measured depends on the board:
 
 | Board | How it reads | What you see |
 |---|---|---|
-| **Pulsar v1** | IP5306 fuel gauge over I²C | Four levels (25 / 50 / 75 / 100%). LEDs 1–4 of the bar light in magenta, one per level — a deliberately different colour from the status LED so the two meanings can't be confused. |
+| **Pulsar v1** | IP5306 fuel gauge over I²C | Four levels (25 / 50 / 75 / 100%). LEDs 1–4 of the bar light in magenta, one per level — a deliberately different color from the status LED so the two meanings can't be confused. |
 | **XIAO** | Battery ADC against a LiPo discharge curve | A continuous percentage. The single onboard RGB has no room for a gauge, so it shows status only — read the level on the VMU or your host. |
 | **DK** | No battery, no gauge | Nothing. The board reports no battery at all rather than a fake reading. |
 
@@ -270,24 +293,34 @@ quietly showing a wrong one.
 When the battery is genuinely critical the icon empties completely, which is the cue to
 plug in.
 
-Charge the battery over USB-C — on Pulsar v1 that's the carrier's own port, on a DIY build it's the XIAO's. A USB power brick or phone charger is recommended. **Note:** Some laptops (especially MacBooks) have smart USB ports that may reduce or cut power when the adapter is in deep sleep, since the USB peripheral is off and the laptop doesn't detect a device. If you notice the battery not charging from a laptop, either use a standard USB charger or keep the adapter awake while plugged in.
+Charge the battery over USB-C — on Pulsar v1 that's the carrier's own port, on a DIY build it's the XIAO's. Use a USB power brick or phone charger. Some laptops (especially MacBooks) have smart USB ports that may reduce or cut power when the adapter is in deep sleep, since the USB peripheral is off and the laptop doesn't detect a device. If you notice the battery not charging from a laptop, either use a standard USB charger or keep the adapter awake while plugged in.
 
 ## Rumble
 
-**No board rumbles at this revision.** Pulsar v1's carrier has a motor output (CN3) and the
-firmware drives it, but **no motor is fitted to units as shipped** — CN3 is left empty.
-Rumble commands from the host arrive and are ignored, which is harmless.
+**Pulsar v1 supports rumble through the rumble connector on the carrier** (CN3, 2-pin
+JST PH 2.0 mm). The XIAO and DK builds have no rumble connector.
 
-The XIAO and DK builds have no motor output at all. On every board the Xbox profile still
-advertises rumble support, because the report is part of the identity the host expects, not
-a per-board capability.
+To add rumble:
+
+1. Connect a 3 V coin vibration motor to the rumble connector.
+2. Secure the motor and its leads inside the shell. A loose lead weakens rumble.
+
+Rumble requires the **Xbox profile**; the Dreamcast profile has no rumble report. When the
+host sends rumble, the adapter drives the motor. Rumble stops when the host stops
+it or when the connection drops. The motor draws battery power while it runs.
+
+Tested motors: 3 V coin (button) vibration motors, 10 mm in diameter, 2.7 mm and 3.4 mm
+thick.
+
+If no motor is connected, the adapter ignores rumble commands.
 
 ## Sleep & Wake
 
 The adapter enters deep sleep to save battery in these situations:
 
-1. **Manual sleep** -- hold the sync button for 7 seconds.
-2. **No Bluetooth connection** for 60 seconds after power-on (advertising timeout).
+1. **Manual sleep** -- hold the sync button for about 10 seconds.
+2. **No Bluetooth connection** for 60 seconds after power-on or after the host disconnects
+   (advertising timeout) — or for 3 minutes after a link that was lost.
 3. **Controller not found** for 60 seconds after Bluetooth connects (detection timeout).
 4. **Controller disconnected** for 60 seconds while BLE is connected (re-detect timeout).
 5. **No controller input** for 10 minutes while connected (inactivity timeout).
@@ -297,19 +330,19 @@ the LED rail and the power path stay powered, and the figure has not been charac
 Pulsar v1 yet. Treat deep sleep as low power, not as zero: expect a unit left for weeks to
 need charging. The battery charges normally from USB while asleep.
 
-**To wake up:** Press the sync button. The adapter performs a full restart and will reconnect to your paired device.
+**To wake up:** Press the sync button. The adapter performs a full restart and reconnects to your paired device.
 
 The **DK** has no battery and no power management, so it halts on the sleep gesture instead of entering deep sleep — the goodbye splash still runs, which is what makes the flow testable on the bench.
 
 ## Updating the firmware
 
-> **Updating to v0.6.0: you will need to pair again, once.**
+> **Updating from v0.5.0 or earlier: you need to pair again, once.**
 >
-> v0.6.0 changes how the adapter presents itself over Bluetooth (so it works with the 8BitDo
+> v0.6.0 changed how the adapter presents itself over Bluetooth (so it works with the 8BitDo
 > USB Wireless Adapter 2), and old pairings are not carried across. The same was true of
-> updates from v0.3.0 or earlier. After updating, the adapter will not reconnect to your
+> updates from v0.3.0 or earlier. After updating, the adapter does not reconnect to your
 > host on its own, and the host may still list it as paired. Forget the adapter in your
-> host's Bluetooth settings, hold sync for 2 seconds, and pair fresh. It may appear as a new
+> host's Bluetooth settings, hold sync for about 3 seconds, and pair fresh. It may appear as a new
 > device; remove the old entry. This is a one-time step — later updates keep your pairing.
 
 How you update depends on the board:
@@ -325,7 +358,7 @@ clear and retry. The update is signed, so the adapter only accepts official firm
 > `XIAO-BOOT` volume will appear. Both button entry and pin-reset entry are deliberately
 > switched off in this board's bootloader — the sync + Start gesture is the only way in.
 >
-> Two consequences worth knowing before you need them:
+> Two consequences:
 >
 > - **You do not need the controller attached.** The sync + Start gesture checks that Start is
 >   held, but the tap-tap-hold chord — two taps, then hold past 3.5s — reaches update mode on
@@ -350,7 +383,7 @@ allows that. If the page never shows a device chooser, this is almost always why
 
 **Brave** ships with Web Bluetooth switched off deliberately, as a privacy choice. To enable
 it: open `brave://flags`, search for **Web Bluetooth API**, set it to **Enabled**, and relaunch
-the browser. Without that step the page loads normally and simply never finds your adapter,
+the browser. Without that step the page loads normally and never finds your adapter,
 with no error to explain why — which is exactly what makes it worth checking first.
 
 **On an iPhone or iPad there is no way to make Safari work**, because Apple does not implement
@@ -376,7 +409,7 @@ Every board shows the same *states*; what lights up differs.
 
 **Pulsar v1 — five-LED bar.** LED 0 carries status; LEDs 1–4 are the battery gauge and stay
 lit through status changes, so losing the controller doesn't blank your battery reading. The
-colours are deliberately dim to avoid glare through the shell window.
+colors are deliberately dim to avoid glare through the shell window.
 
 | LED 0 | Meaning |
 |---|---|
@@ -409,7 +442,7 @@ activity. LED1 is the sync LED.
 | Profile switched | 5 quick flashes | 5 quick flashes | Confirmed, about to reboot |
 | Off | Off | Off | Sleeping or idle |
 
-The sync LED behaviour (blink while held, faster past the 2s point, five flashes on profile
+The sync LED behavior (blink while held, faster past the 2s point, five flashes on profile
 switch) is the same on all three boards — on Pulsar v1 and XIAO it's the blue channel of the
 status light, on the DK it's LED1.
 
@@ -441,24 +474,27 @@ status light, on the DK it's LED1.
 - Use the controller-free chord instead: tap sync twice, then hold it past 3.5s, starting the hold within about two seconds of the first tap. If the firmware itself is broken or missing, the adapter enters update mode on its own at power-on without any gesture.
 
 **It won't reconnect after a firmware update**
-- Expected after updating to v0.6.0 (or from v0.3.0 or earlier) — the pairing does not survive that update, even if your host still lists the adapter as paired. Forget the adapter on your host, hold sync for 2 seconds, and pair fresh. See [Updating the firmware](#updating-the-firmware).
+- Expected after updating from v0.5.0 or earlier — the pairing does not survive that update, even if your host still lists the adapter as paired. Forget the adapter on your host, hold sync for about 3 seconds, and pair fresh. See [Updating the firmware](#updating-the-firmware).
 
 **Battery indicator jumps in big steps (Pulsar v1)**
 - Normal. The IP5306 gauge reports four levels, so the bar moves 100 → 75 → 50 → 25 rather than sliding down continuously.
 
 **Rumble does nothing**
-- Expected on every board at this revision. Pulsar v1 has a motor output but ships with no
-  motor fitted; XIAO and DK have no motor output at all. Rumble commands are accepted and
-  ignored. See [Rumble](#rumble).
+- Rumble requires a Pulsar v1 with a motor connected to the rumble connector, the Xbox
+  profile, and a host that sends rumble. If rumble is weak, check the motor's leads. See [Rumble](#rumble).
+
+**The stick pulls to one side after a reconnect**
+- The controller powered on while the stick was held. Release the stick and all buttons for
+  about 15 seconds. See [If the stick pulls to one side](#if-the-stick-pulls-to-one-side).
 
 **Can't find "Xbox Wireless Controller" in Bluetooth**
-- The adapter may not be in pairing mode. Hold the sync button for 2 seconds to enter pairing mode.
+- The adapter may not be in pairing mode. Hold the sync button for about 3 seconds to enter pairing mode.
 - Make sure you're within Bluetooth range (about 10 meters / 30 feet).
-- On some devices, you may need to "forget" the old pairing first, then hold sync for 2 seconds to re-pair.
+- On some devices, you may need to "forget" the old pairing first, then hold sync for about 3 seconds to re-pair.
 
 **Previously paired device can't reconnect after syncing to a new device**
 - Go to Bluetooth settings on the old device and select "Forget This Device" for the adapter.
-- Then hold the sync button for 2 seconds on the adapter to enter pairing mode and pair fresh.
+- Then hold the sync button for about 3 seconds on the adapter to enter pairing mode and pair fresh.
 
 **Connected but no input**
 - Some hosts need a moment after connecting to discover services. Wait a few seconds after the connection is established.
@@ -466,7 +502,7 @@ status light, on the DK it's LED1.
 
 **Adapter keeps going to sleep**
 - Press the sync button to wake it up.
-- The adapter sleeps after 60 seconds without a Bluetooth connection, 60 seconds if Bluetooth connects but no controller is detected, or after 10 minutes of no controller input. Keep interacting with the controller to prevent the inactivity timeout.
+- The adapter sleeps after 60 seconds without a Bluetooth connection (3 minutes after a lost link), 60 seconds if Bluetooth connects but no controller is detected, or after 10 minutes of no controller input. Keep interacting with the controller to prevent the inactivity timeout.
 
 **Inputs feel wrong or mapped incorrectly**
 - Try the other profile: triple-press sync to switch between Xbox and Dreamcast. After switching, forget the adapter on your host and pair fresh — most hosts cache the HID layout per-bond.

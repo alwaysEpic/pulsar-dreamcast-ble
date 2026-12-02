@@ -81,6 +81,21 @@ the maintainer's architecture decision records, kept outside this repository. Th
 states the decision and its reason; the number is a cross-reference, not required reading.
 If a comment leans on a record without saying what it decided, that is a bug — open an issue.
 
+## Documentation Style
+
+The docs follow the conventions common to open-source documentation:
+
+- Address the reader as "you". Use the present tense and the active voice.
+- Write procedures as numbered steps, one action per step. State a condition before the
+  instruction it applies to ("If the LED is red, charge the adapter").
+- Use one name for each thing: "the adapter", "the controller", "the host", "the sync
+  button". Use US spelling.
+- Keep sentences short and literal. Avoid idioms, filler ("simply", "just") and "we".
+- Format commands, file names, pins and feature names as `code`. Give numbers with units.
+- Keep headings stable: other documents and the product site link to their anchors.
+- Record user-visible changes in [`CHANGELOG.md`](CHANGELOG.md), in the
+  [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+
 ## Ways to Contribute
 
 ### No Hardware Needed
@@ -89,7 +104,7 @@ The `maple-protocol` crate is pure Rust with no embedded dependencies. Contribut
 
 ### Hardware Testing
 
-If you have hardware, testing with a real Dreamcast controller is incredibly valuable. Bug reports with details about your setup (board, controller model, host device) help a lot.
+If you have hardware, testing with a real Dreamcast controller is valuable. Bug reports with details about your setup (board, controller model, host device) help a lot.
 
 For changes that touch the Maple Bus or poll loop, `scripts/bench_check.sh` is the release gate: it flashes a DK with timing instrumentation, waits for your BLE host to connect, and fails unless the input path is healthy on real silicon (median sampling read-min ≤ 3250µs and median controller-read retries ≤ 90 per 60 polls). It needs the physical bench plus a connected host, so it's a manual pre-release check rather than part of `ci.sh`. The script prints the healthy reference thresholds and saves the RTT log from any failing run for diagnosis.
 
@@ -97,11 +112,11 @@ For changes that touch the Maple Bus or poll loop, `scripts/bench_check.sh` is t
 
 The firmware is designed to make adding new boards straightforward. Each board gets a module in `src/board/` that defines pin mappings, LED behavior, and optional features like battery monitoring or sleep. If you have a different nRF52840 board (Adafruit Feather, nice!nano, etc.), adding support is a great first contribution.
 
-We're also open to supporting other chips in the nRF52 family (nRF52833, nRF5340) — the Embassy and SoftDevice ecosystem covers these, so much of the firmware would carry over. Support for non-Nordic chips (ESP32, RP2040) would be a bigger effort since it means replacing the BLE stack, but the `maple-protocol` crate is fully portable.
+Other chips in the nRF52 family (nRF52833, nRF5340) are also welcome — the Embassy and SoftDevice ecosystem covers these, so much of the firmware would carry over. Support for non-Nordic chips (ESP32, RP2040) would be a bigger effort since it means replacing the BLE stack, but the `maple-protocol` crate is fully portable.
 
 The Maple Bus implementation (`src/maple/gpio_bus.rs`) bit-bangs transmission on the CPU, because the nRF52840 has no hardware peripheral suited to the 2Mbps alternating-clock protocol. Reception differs by board: Pulsar v1 and the XIAO capture replies on a pair of SPIM instances via EasyDMA (`src/maple/spim_capture.rs`), which keeps reply capture off the cycle-counted path; the DK has no capture backend and keeps the CPU sampling loop. Other chips may handle this differently — for example, the RP2040's PIO state machines could implement the protocol timing in hardware rather than software. A port would replace `gpio_bus.rs` while keeping the rest of the stack intact.
 
-If you're thinking about a port, open an issue first so we can discuss the approach.
+If you're thinking about a port, open an issue first to discuss the approach.
 
 ## Questions?
 

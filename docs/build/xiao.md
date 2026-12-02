@@ -2,7 +2,7 @@
 
 The hand-wired build. A Seeed XIAO nRF52840, a boost converter, two resistors and two
 diodes on a scrap of perfboard, wired into a cut Dreamcast controller cable. It plays
-identically to a Pulsar v1; what it gives up is the LED bar, the fuel gauge, rumble, and
+identically to a Pulsar v1; what it gives up is the LED bar, the fuel gauge and
 wireless updates.
 
 **This permanently modifies a controller — the cable gets cut.** Budget an evening for a
@@ -55,7 +55,7 @@ console plug is not used.
 
 The Maple pinout is:
 
-| Pin | Typical colour | Function | Goes to |
+| Pin | Typical color | Function | Goes to |
 |---|---|---|---|
 | 1 | Red | SDCKA — data/clock A | XIAO **D5** (P0.05) |
 | 2 | Blue | +5 V power | the 5 V rail ([§3](#3-the-5-v-rail-and-why-it-catches-people)) |
@@ -63,9 +63,9 @@ The Maple pinout is:
 | 4 | Green | Sense — tied to ground | GND |
 | 5 | White | SDCKB — data/clock B | XIAO **D1** (P0.03) |
 
-> ### Meter your actual cable. Do not trust the colours.
+> ### Meter your actual cable. Do not trust the colors.
 >
-> Third-party and later-revision controllers use different colour codes, and the table
+> Third-party and later-revision controllers use different color codes, and the table
 > above is the canonical *Maple pinout* — not a promise about the cable in your hand.
 > Getting this wrong puts 5 V onto a data line and can destroy the controller, the XIAO, or
 > both.
@@ -73,11 +73,11 @@ The Maple pinout is:
 **How to check, with the cable cut and nothing powered:**
 
 1. Look into the controller's own connector shell — the five contacts are numbered in the
-   moulding, or count from the keyed edge.
+   molding, or count from the keyed edge.
 2. Set the meter to continuity (the beeping mode).
 3. Hold one probe on a stripped conductor at the cut end and touch the other to each of the
    five contacts in turn. The one that beeps is that conductor's pin.
-4. Write the colour against the pin number as you go. Do all five before soldering anything.
+4. Write the color against the pin number as you go. Do all five before soldering anything.
 5. Confirm pins 3 and 4 beep against *each other* — sense is tied to ground inside the
    controller. If they do not, stop: you have mis-identified something.
 
@@ -109,11 +109,11 @@ OR**: each source feeds the rail through its own diode, and neither can see the 
 ```
 
 **Diode orientation is the one thing to get right.** The banded end (cathode) of both
-diodes faces the **controller**, away from the sources. Backwards and the controller simply
+diodes faces the **controller**, away from the sources. If they are backwards, the controller
 never powers up.
 
 Use **Schottky** diodes specifically. The 1N5817 drops ~0.3 V, leaving ~4.7 V at the
-controller, which it is happy with. An ordinary 1N4001 drops ~0.7 V and can leave the
+controller, which it tolerates. An ordinary 1N4001 drops ~0.7 V and can leave the
 controller browning out under load.
 
 ### Why the boost has a shutdown pin
@@ -126,8 +126,8 @@ The firmware also checks whether USB is present: if VBUS is there, the controlle
 USB and the boost stays off entirely.
 
 **Consequence to expect:** with no host connected, the controller is unpowered and a docked
-VMU is blank. That is correct behaviour, not a fault. Pair first, and the controller comes
-alive after.
+VMU is blank. That is correct behavior, not a fault. Pair first, and the controller powers
+up after.
 
 ---
 
@@ -202,7 +202,7 @@ probe is needed.
 1. Download `pulsar-dreamcast-ble-xiao.uf2` from the
    [Releases page](https://github.com/alwaysEpic/pulsar-dreamcast-ble/releases).
 2. Plug the XIAO into USB.
-3. **Double-tap the reset button** — quickly, about like a mouse double-click. A drive
+3. **Double-tap the reset button** — quickly, like a mouse double-click. A drive
    named **`XIAO-BOOT`** appears.
 4. Copy the `.uf2` onto it:
 
@@ -234,7 +234,7 @@ controller is unpowered and the light stays red. **Pair first.**
    green.
 3. Test the stick and a few buttons in a gamepad tester before closing anything up.
 
-If it never pairs, hold sync for 2 seconds to re-enter pairing mode. The existing bond is
+If it never pairs, hold the sync button for about 3 seconds to re-enter pairing mode. The existing bond is
 kept until a new host finishes pairing, so an abandoned window leaves it as it was.
 
 ---

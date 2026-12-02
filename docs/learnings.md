@@ -8,7 +8,7 @@ Key lessons from implementing Maple Bus communication on the nRF52840 at 2Mbps. 
 
 At 2Mbps, each bit lasts 500ns. Trying to detect edges and make decisions within that window is fragile — any function call, branch mispredict, or interrupt can miss data.
 
-**Solution:** Capture raw GPIO samples into a large static buffer as fast as possible, then decode offline. This separates "is the signal there?" from "can we decode it?" and makes debugging much easier.
+**Solution:** Capture raw GPIO samples into a large static buffer as fast as possible, then decode offline. This separates "is the signal there?" from "can the signal be decoded?" and makes debugging much easier.
 
 Bulk sampling runs at the measured ~7.9 Msamples/s, giving ~4 samples per 500ns bit period — enough oversampling to recover edges for post-processing.
 
@@ -66,11 +66,11 @@ A=1, B=1 → Pull-up problem or pin short
 
 ## 8. Pull-Ups Are Non-Negotiable
 
-Both SDCKA and SDCKB need external pull-ups to 3.3V. 10kΩ works reliably and saves a bit of current over 4.7kΩ. Without external pull-ups, floating lines cause false edge detection and unreliable communication. Internal pull-ups (~13kΩ) are too weak and vary with temperature.
+Both SDCKA and SDCKB need external pull-ups to 3.3V. 10kΩ works reliably and draws less current than 4.7kΩ. Without external pull-ups, floating lines cause false edge detection and unreliable communication. Internal pull-ups (~13kΩ) are too weak and vary with temperature.
 
 ## 9. Ground the Sense Pin
 
-Dreamcast controllers won't respond at all unless the GND/Sense pin (green wire) is connected to ground. This catches people every time.
+Dreamcast controllers won't respond at all unless the GND/Sense pin (green wire) is connected to ground. This is a common mistake.
 
 ## 10. Check for Pin Shorts on Perfboard
 
@@ -99,7 +99,7 @@ A `Channel` (FIFO queue) was considered but rejected: analog stick jitter fills 
 
 ## 13. Voltage-Based Battery Percentage Is Good Enough
 
-A 10-point LiPo discharge curve lookup table with linear interpolation is the industry standard for embedded gamepads. Xbox controllers only report 4 levels. Meshtastic uses an 11-point table nearly identical to ours.
+A 10-point LiPo discharge curve lookup table with linear interpolation is the industry standard for embedded gamepads. Xbox controllers only report 4 levels. Meshtastic uses an 11-point table nearly identical to the one used here.
 
 **Key findings from discharge testing (500mAh LiPo, FNB58 meter):**
 
@@ -112,8 +112,8 @@ A 10-point LiPo discharge curve lookup table with linear interpolation is the in
 - 8x hardware oversampling (SAADC) for noise reduction
 - Monotonic decrease constraint — percentage never goes up unless charging is detected
 
-**What we didn't do (and why):**
-- Fuel gauge IC (MAX17048) — adds hardware complexity, only +/-5% vs our +/-10-15%, not worth it without a custom PCB
+**Not done (and why):**
+- Fuel gauge IC (MAX17048) — adds hardware complexity, only +/-5% vs +/-10-15% for the lookup table, not worth it without a custom PCB
 - Rolling average — the monotonic decrease constraint handles the main noise source (voltage bounce) without the complexity
 - Reading during radio idle — marginal benefit, the 8x oversampling handles transients
 
@@ -149,7 +149,7 @@ gap at ~2.5 rot/s skips an octant.
   anchor when the skip rate runs hot, or detune the poll period off the
   connection interval so the adverse band sweeps through quickly instead of
   lingering.
-- Confounders priced during the same session: back cover on ≈ +1.5-2.5 points
+- Confounders measured during the same session: back cover on ≈ +1.5-2.5 points
   (RF attenuation, and it is the shipping config), VMU docked ≈ +1.3 points
   (LCD animation traffic). The 1.3-4.0% "baseline band" printed by
   `hid_capture.py` predates all three effects and reads as cover-off,

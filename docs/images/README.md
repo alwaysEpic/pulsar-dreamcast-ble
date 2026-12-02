@@ -51,11 +51,11 @@ python3 scripts/image_metadata.py scan  docs          # exits 1 if any GPS remai
 ```
 
 Stripping is lossless — JPEG scan data is untouched and only whole APP segments are
-dropped, so there is no requantisation. A non-default `Orientation` is preserved; drop it
+dropped, so there is no requantization. A non-default `Orientation` is preserved; drop it
 and the affected images rotate.
 
 **Verify by parsing the file, not by asking an indexer.** On macOS, `mdls -name
 kMDItemLatitude` reads the Spotlight index rather than the image and returns `(null)` for
-anything Spotlight has not indexed — it will happily report a GPS-laden photo as clean.
+anything Spotlight has not indexed — it reports a photo with GPS data as clean.
 The script above parses the containers directly (JPEG APP segments, PNG `eXIf`, WebP
 `EXIF`/`XMP `) and exits non-zero when a GPS IFD is present.

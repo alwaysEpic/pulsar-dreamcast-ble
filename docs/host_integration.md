@@ -7,7 +7,7 @@ blocks. It first shipped in firmware **0.6.0**; no earlier release carries it.
 
 This is an *open* vendor characteristic set: anything malformed that arrives
 on it is dropped in silence rather than erroring the connection. It exists so
-a third party can write a sender without our hardware in the room.
+a third party can write a sender without Pulsar hardware.
 
 ## How to tell it is a Pulsar
 
@@ -30,8 +30,8 @@ table and does not carry this service.
 | VMU storage, down | `7EDF0004-3536-4A03-82D0-8AB9122016C6` | Write Without Response | JustWorks | 132 B |
 
 Security is `JustWorks` — encrypted, unauthenticated — the same level as the
-HID report characteristics. A host already bonded as a gamepad gets this for
-free. Both down characteristics are Write Without Response, which by the ATT
+HID report characteristics. A host already bonded as a gamepad
+already has it. Both down characteristics are Write Without Response, which by the ATT
 spec never answers, so **a write on an unencrypted link is dropped in
 silence** — there is no error to catch. **Pair the controller with the host
 first.**
@@ -43,7 +43,7 @@ is notified on a link that is not encrypted.
 
 This keeps out devices that merely happen to be in range. It is not
 authentication: pairing is Just Works (there is no code to confirm), and the
-bonded host is recognised by its Bluetooth address. A device that deliberately
+bonded host is recognized by its Bluetooth address. A device that deliberately
 impersonates that address can still pair.
 
 The firmware requests an ATT MTU of 247 on connection; what a link actually
@@ -80,7 +80,7 @@ Maple `BLOCK_WRITE` capture, or drawn upright, are already correct.
 `row_offset` is one of `0, 8, 16, 24` and must land on that boundary; a chunk
 whose offset is not a multiple of 8, or out of range, is dropped. Offset `0`
 starts a new frame — writing it clears whatever partial assembly was in
-progress, so a sender that drops a chunk mid-frame resynchronises cleanly on
+progress, so a sender that drops a chunk mid-frame resynchronizes cleanly on
 its next pass instead of ever producing a frame stitched from two sources.
 The frame becomes visible only once all four chunks have arrived. Send the
 chunks in order, `0` first: a set sent `8, 16, 24, 0` never completes, since the
@@ -96,10 +96,10 @@ whatever is on screen, the host's frame included, and removes it when the
 drain ends.
 
 Frames **replace**, they are never queued: sending faster than the display
-can draw simply loses the frames in between, which is the right behaviour for
+can draw simply loses the frames in between, which is the right behavior for
 a screen. There is no acknowledgement on this characteristic either way — a
 frame can be dropped by the radio, or by the VMU's own CRC on the Maple bus,
-and nothing reports it back. Send something recognisable and look at the
+and nothing reports it back. Send something recognizable and look at the
 screen.
 
 ### Sample frame

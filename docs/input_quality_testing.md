@@ -35,8 +35,8 @@ The internal Maple poll is no longer the bottleneck. Two downstream limits domin
 1. **BLE connection interval (host-imposed).** The firmware *already requests*
    8.75–11.25 ms (`src/ble/task.rs:308` `min_conn_interval: 7, max_conn_interval: 9`,
    `slave_latency: 0`). macOS hands back **~13–15 ms (~66 Hz)** anyway — iOS/macOS
-   floor BLE-HID at ~15 ms regardless of what the peripheral asks. **We cannot lower
-   this from firmware alone; it is negotiated by the central.** A dedicated receiver
+   floor BLE-HID at ~15 ms regardless of what the peripheral asks. **Firmware
+   alone cannot lower this; the central negotiates it.** A dedicated receiver
    (BlueRetro / iBlueControlMod feeding a real Dreamcast) may negotiate differently —
    measure it there, don't assume the Mac number.
 2. **Dreamcast Maple poll (~60 Hz, once per frame)** on the BlueRetro side.
@@ -46,7 +46,7 @@ press+release per transition needs ~48 Hz of headroom. A ~66 Hz BLE link with ji
 sits right at that edge — which is exactly why fast rotations alias and slow ones
 don't. Xcynz's framing is correct.
 
-**Lever that could actually help:** the *host's* accepted connection interval, not the
+**Lever that could help:** the *host's* accepted connection interval, not the
 internal poll. Worth measuring whether a real BlueRetro receiver grants something
 tighter than macOS does. Stick filtering (One Euro, on `feat/stick-filter-experiment`)
 trades latency for smoothness and is generally disliked by fighting-game players.
@@ -56,8 +56,8 @@ trades latency for smoothness and is generally disliked by fighting-game players
 - `tests/blueretro/` — QEMU harness, but **button mapping only**, no timing/loss.
 - `docs/test_plan.md` §7 — *theoretical* latency budget + a "film at 240 fps" idea.
 - `gpadtester.com` referenced for manual HID validation.
-- The poll-fix HIDAPI traces were **ad-hoc and never committed.** We have the
-  technique, not a saved, reproducible test. (This doc + a planned capture script fix that.)
+- The poll-fix HIDAPI traces were **ad-hoc and never committed.** Only the
+  technique exists, not a saved, reproducible test. (This doc + a planned capture script fix that.)
 
 ## Off-the-shelf tools worth using
 
@@ -147,7 +147,7 @@ Nine consistent 60-poll windows: `period avg≈34-37ms min≈31.5ms max 64-105ms
 
 - `period − get_cond ≈ 16.0ms` in every window — that residual is exactly
   `POLL_INTERVAL_MS = 16` (the formula above assumed 8; the 16→8 build was never
-  merged). The loop is just the 16 ms timer plus get_cond.
+  merged). The loop is the 16 ms timer plus get_cond.
 - VMU gating works: the ~195 ms spikes are gone; remaining maxes look like
   get_cond retry multiples (48-56 ≈ 2-3× the ~15.5ms floor, so retries happen).
 - get_cond keeps a **~15.5 ms floor** even with the truncated decode — ~15 ms
@@ -182,7 +182,7 @@ plus the 16ms timer = the ~40ms period. Three findings:
 2. **Sample rate is ~7 M samples/s**, not the assumed 12.5 MHz (`read` 3.5ms /
    24,576 samples). Inter-chunk gap ≈ 770-910 samples; threshold 3000 clears it 3×.
 3. **Retries are routine** (~1.7×/poll): interrupts are *not* disabled during
-   capture, so SoftDevice radio events punch gaps into the sample stream → CRC
+   capture, so SoftDevice radio events create gaps in the sample stream → CRC
    fail → retry (also the 94ms `dec` outlier). Masking interrupts for 3.5ms is
    not an option under a SoftDevice; the mitigation is a smaller capture window
    (future work).

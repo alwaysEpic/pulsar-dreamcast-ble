@@ -21,7 +21,7 @@ Three boards, three build paths. Pick the one that matches what you have:
 
 - [`pulsar_v1_manual.md`](pulsar_v1_manual.md) — owner's manual for an assembled Pulsar v1:
   connecting a controller, buttons, LEDs, charging, updating. Start here for a shipped unit
-- [`users_guide.md`](users_guide.md) — the same ground across all three boards (v1, DIY
+- [`users_guide.md`](users_guide.md) — the same topics across all three boards (v1, DIY
   XIAO, DK); the reference the manual defers to
 - [`flash-commands.md`](flash-commands.md) — UF2, DFU, and probe recipes; build variants
 - [`bill_of_materials.md`](bill_of_materials.md) — parts for the XIAO and Pulsar v1 builds

@@ -55,7 +55,7 @@ sit inside the shell without straining the cable exit.
 **Step 4 — check before you power it.** With nothing plugged in, check continuity end to
 end on all five conductors, and check for shorts *between* adjacent conductors. A short
 between +5 V and ground, or between either data line and power, can damage the adapter or
-the controller. This check takes two minutes and is worth every one of them.
+the controller. This check takes two minutes.
 
 **Step 5 — plug into CN1** and pair. If the controller is never detected, come back to
 [Troubleshooting](#11-troubleshooting).
@@ -65,7 +65,7 @@ the controller. This check takes two minutes and is worth every one of them.
 ## 2. First-time pairing
 
 **Pair first, then the controller wakes up.** This is the reverse of most adapters and it
-is the single most common source of confusion, so it's worth reading before you start.
+is the most common source of confusion, so read this section before you start.
 
 Pulsar does not power the controller until a Bluetooth host is connected. An adapter
 sitting on your desk plugged into a charger spends that energy on its battery instead of
@@ -75,23 +75,25 @@ a docked VMU is blank. That is normal, not a fault.**
 1. **Wake the adapter** with a short press of the sync button.
 2. On first power-on it enters **pairing mode automatically** (nothing is bonded yet) and
    stays discoverable for 60 seconds. If it has been paired before, hold sync for
-   **2 seconds** to enter pairing mode.
+   **about 3 seconds** to enter pairing mode.
 3. On your host, open Bluetooth settings and look for **"Xbox Wireless Controller."**
 4. Select it to pair.
 5. The controller comes alive as the connection completes — a docked VMU chirps and flashes
    as it boots, and the status LED turns green.
 
-The adapter remembers your host and reconnects on its own from then on. Just press sync to
+The adapter remembers your host and reconnects on its own from then on. Press sync to
 wake it.
 
-**Pulsar holds one pairing at a time**, like an Xbox controller, and while paired it turns
-away any other device that tries to pair. Pairing mode does not forget your current host: let the 60 seconds lapse and the adapter goes straight back to it.
-The old pairing is replaced only once a new host finishes pairing — and from then on the old
+**Pulsar holds one pairing at a time**, like an Xbox controller, and while paired it refuses
+any other device that tries to pair. Pairing mode does not forget your current host: let the 60 seconds lapse and the adapter goes straight back to it.
+Pulsar replaces the old pairing only once a new host finishes pairing — and from then on the old
 host still lists the adapter and won't reconnect to it, so forget the adapter there before
 pairing it back.
 
 A brief drop at the edge of range does not reset the controller: the adapter keeps it and the
-VMU powered for 10 seconds after the link drops, so a quick reconnect carries on.
+VMU powered for 10 seconds after the link drops, so a quick reconnect carries on. If the
+connection is lost for longer, the adapter searches for the host for 3 minutes and
+reconnects automatically; the controller restarts when it does.
 
 ---
 
@@ -135,12 +137,12 @@ One button, several gestures. The LED blinks while you hold, and **blinks faster
 | Gesture | What happens |
 |---|---|
 | **Short press** | Wake, or ask to reconnect |
-| **Hold 2 s** | Pairing mode for 60 s — keeps the current pairing until a new host pairs. Refused while a VMU save is being written |
+| **Hold about 3 s** | Pairing mode for 60 s — keeps the current pairing until a new host pairs. Refused while a VMU save is being written |
 | **Triple-press** | Switch profile (Xbox ⇄ Dreamcast), then reboot |
 | **Hold 3.5 s, with the controller's Start held** | Firmware update mode |
 | **Tap, tap, then hold 3.5 s** | Firmware update mode, no controller needed |
 | **Tap once, then hold 3.5 s** | [Browser configuration mode](#remapping-your-buttons) — remap buttons |
-| **Hold 7 s** | Sleep — shows `BYE`, then powers down. Waits for a [VMU save](#6-the-vmu-display) still being written |
+| **Hold about 10 s** | Sleep — shows `BYE`, then powers down. Waits for a [VMU save](#6-the-vmu-display) still being written |
 | **Hold 15 s** | Sleep now, even mid-save — the blocks not yet written are lost |
 
 Entering update mode does **not** clear your pairing. Only a new host finishing pairing
@@ -156,7 +158,7 @@ Two identities, switched with a triple-press.
 
 | Profile | Advertises as | Use it for |
 |---|---|---|
-| **Xbox** (default) | Xbox Wireless Controller | Almost everything — macOS, Windows, Steam, Linux (xpadneo), BlueRetro, BLE receivers |
+| **Xbox** (default) | Xbox Wireless Controller | Almost everything — macOS, Windows, Steam, Steam Deck, Linux (xpadneo), Batocera, Switch 2 (docked, via 8BitDo USB Wireless Adapter 2), BlueRetro, BLE receivers |
 | **Dreamcast** | Dreamcast Wireless Controller | A plain generic HID gamepad, for hosts where you'd rather not appear as an Xbox pad |
 
 **Use Xbox unless you have a reason not to.** The Dreamcast profile is *not* Dreamcast
@@ -181,7 +183,7 @@ Web Bluetooth.
 
 Press a control and you will see it register live. Changes preview on the adapter before
 you commit them, so you can feel a layout before keeping it — then **save to adapter** to
-make it stick.
+keep it.
 
 > Nothing is written until you save, so if the session ends mid-preview — you disconnect,
 > the 60 seconds lapse, or the battery dies — Pulsar goes back to the last map you saved,
@@ -238,6 +240,9 @@ holding about 30 seconds, then a rotating pulsar with a battery indicator. Pairi
 A dark VMU tells you nothing on its own — a powered VMU that nobody has written to looks
 exactly like an unpowered one. The chirp on connect is the reliable sign it has power.
 
+**VMU Pro:** a community tester on v0.6.0 has confirmed the VMU Pro shows Pulsar's display. Reading
+and writing saves on it through Pulsar has not been tested yet.
+
 Animating the display costs roughly 5–10% of battery life against running with no VMU
 docked.
 
@@ -279,8 +284,9 @@ rested full battery as 75 %; Pulsar shows 100 % when the charger says it is done
 
 The adapter sleeps to save battery when:
 
-- you hold sync for **7 seconds**;
-- **60 seconds** pass after power-on with no Bluetooth connection;
+- you hold sync for **about 10 seconds**;
+- **60 seconds** pass after power-on, or after the host disconnects, with no Bluetooth
+  connection — **3 minutes** after a link that was lost;
 - **60 seconds** pass with Bluetooth connected but no controller detected;
 - **60 seconds** pass after the controller is disconnected while Bluetooth is connected;
 - **10 minutes** pass with no input from the controller while connected.
@@ -288,7 +294,7 @@ The adapter sleeps to save battery when:
 **To wake it, press sync.** It restarts and reconnects to your paired host.
 
 Charging works normally while it sleeps. If you're storing it for a while, charge it first
-and expect to top it up before the next session.
+and expect to charge it again before the next session.
 
 ---
 
@@ -300,16 +306,17 @@ install.
 1. Charge the adapter, or plug it in. Updates are refused **below 50% battery** unless it's
    charging; the VMU shows `CHRG` if so.
 2. Enter update mode: hold sync past **3.5 seconds while holding the controller's Start**.
-   Three fast flashes confirm it. No controller attached? **Tap sync twice, then hold past
+   Three fast flashes confirm it. If no controller is attached, **tap sync twice, then hold past
    3.5 seconds**, starting the hold within about two seconds of the first tap.
 3. The adapter reboots and advertises as **`PulsarDFU`** — not its usual name.
 4. Open the update page in a supported browser and follow it through.
 
 Updates are signed, so the adapter only accepts official firmware.
 
-> **Updating to v0.6.0: pair again, once.** Old pairings are not carried across this update.
+> **Updating from v0.5.0 or earlier: pair again, once.** Old pairings are not carried across
+> the v0.6.0 update.
 > The adapter will not reconnect on its own, even though your host may still list it as
-> paired. Forget it in the host's Bluetooth settings, hold sync for 2 seconds, and pair fresh.
+> paired. Forget it in the host's Bluetooth settings, hold sync for about 3 seconds, and pair fresh.
 > It may appear as a new device; remove the old entry. Later updates keep your pairing.
 
 ### Your browser has to support Web Bluetooth
@@ -339,8 +346,8 @@ Web Bluetooth browser such as Bluefy.
 
 ## 10. What this unit does not do
 
-- **No rumble.** The board can drive a rumble motor, but **no motor is fitted** to units at
-  this revision. Rumble commands from your host arrive and are ignored, harmlessly.
+- **No rumble without a motor.** Rumble requires a 3 V coin vibration motor connected to
+  the rumble connector, and the Xbox profile. Without one, the adapter ignores rumble commands.
 - **No right stick.** The Dreamcast controller doesn't have one.
 - **One host at a time.** Pairing to a new device replaces the old pairing.
 
@@ -360,17 +367,21 @@ continuity end to end on all five conductors, and no shorts between them. A misw
 line looks exactly like a dead controller.
 
 **I can't find "Xbox Wireless Controller" in Bluetooth**
-Hold sync for 2 seconds to force pairing mode — it's only discoverable for 60 seconds at a
+Hold sync for about 3 seconds to force pairing mode — it's only discoverable for 60 seconds at a
 time. Stay within about 10 m. If this host paired with it before, forget the adapter there
 first, then pair fresh.
 
-**It won't reconnect after updating to v0.6.0**
-Expected, once. Forget the adapter on your host, hold sync 2 seconds, and pair fresh — see
+**The stick pulls to one side after a reconnect**
+The controller powered on while you were touching the stick and calibrated to that
+position. Release the stick and all buttons for about 15 seconds; the adapter corrects the
+center automatically.
+
+**It won't reconnect after updating from v0.5.0 or earlier**
+Expected, once. Forget the adapter on your host, hold sync about 3 seconds, and pair fresh — see
 [§9](#9-updating-the-firmware).
 
 **It won't reconnect after I paired it to something else**
-Pulsar holds one pairing. Forget it on the device you're trying to return to, then hold sync
-2 seconds and pair again.
+Pulsar holds one pairing. Forget it on the device you're trying to return to, then hold sync about 3 seconds and pair again.
 
 **Connected, but no input**
 Give the host a few seconds after connecting to finish discovering the controller. Then

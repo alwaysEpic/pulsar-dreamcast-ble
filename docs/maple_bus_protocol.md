@@ -22,7 +22,7 @@ Consolidated from three sources:
 Pinout per the canonical Maple-bus reference ([mc.pp.se](https://mc.pp.se/dc/controller.html)),
 matching the KiCad symbol. See `pin_mapping.md`, which is authoritative for this table.
 
-**Wire colours vary on third-party cables — meter your actual cable before trusting
+**Wire colors vary on third-party cables — meter your actual cable before trusting
 them.** Pins 3 and 4 are both at ground potential either way, so a 5 V measurement
 against either is valid; pins 1 and 5 are data lines and carry no power.
 
@@ -33,7 +33,7 @@ against either is valid; pins 1 and 5 are data lines and carry no power.
 | [mc.pp.se] | +5V | +5V / 0V |
 | [wiki] | 5V | 3.3V TTL |
 
-**Note:** mc.pp.se describes 5V signaling, but wiki says 3.3V TTL. The Dreamcast itself uses 3.3V logic with 5V power. For nRF52840 (3.3V), this should be compatible.
+mc.pp.se describes 5V signaling, but wiki says 3.3V TTL. The Dreamcast itself uses 3.3V logic with 5V power. For nRF52840 (3.3V), this should be compatible.
 
 ### Idle State
 
@@ -245,8 +245,8 @@ for each word in packet:
 | 3 | 0x80 | 0xA0 | 0x81 | 0x82 | 0x84 | 0x88 | 0x90 |
 | 4 | 0xC0 | 0xE0 | 0xC1 | 0xC2 | 0xC4 | 0xC8 | 0xD0 |
 
-For our adapter (Player 1):
-- Host (us): `0x00`
+For the adapter (Player 1):
+- Host (the adapter): `0x00`
 - Main controller: `0x20`
 - VMU in slot 1: `0x01`
 - VMU in slot 2: `0x02`
@@ -350,7 +350,7 @@ Bulk sampling runs at the measured ~7.9 Msamples/s, giving ~4 samples per 500ns 
 
 ### Approach: Bulk Sampling
 
-Real-time edge detection at 2Mbps is fragile — any function call, branch, or interrupt can miss the ~240ns stable window. Instead, we capture raw GPIO samples into a 96KB static buffer as fast as possible, then decode offline:
+Real-time edge detection at 2Mbps is fragile — any function call, branch, or interrupt can miss the ~240ns stable window. Instead, the firmware captures raw GPIO samples into a 96KB static buffer as fast as possible, then decode offline:
 
 The snippet below is illustrative pseudocode; the production capture loop is hand-written inline asm with pinned registers and `.p2align 2` so the cycle count (and thus the sample rate) is fixed across builds.
 

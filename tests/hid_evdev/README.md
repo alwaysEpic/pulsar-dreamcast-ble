@@ -1,6 +1,6 @@
 # HID descriptor → mapping tests
 
-Proves our two BLE gamepad profiles (Xbox `0x02E0`, Generic/Dreamcast `0x0B20`)
+Proves that the two BLE gamepad profiles (Xbox `0x02E0`, Generic/Dreamcast `0x0B20`)
 keep a stable, correct HID layout and map the way real hosts expect. Complements the existing
 Rust byte-golden (`maple-protocol/tests/blueretro_fixtures.rs`) and the BlueRetro
 QEMU harness (`tests/blueretro/`).

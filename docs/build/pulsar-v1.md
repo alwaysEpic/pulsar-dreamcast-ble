@@ -80,7 +80,7 @@ still open.
 > Pulsar v1 only switches on the controller's 5 V supply once a Bluetooth host is
 > connected, so an idle adapter charges instead of running the controller. Until you pair,
 > the controller is unpowered and the VMU is blank — that is normal. See
-> [the owner's manual](../pulsar_v1_manual.md) for the full behaviour.
+> [the owner's manual](../pulsar_v1_manual.md) for the full behavior.
 
 ## 04 · Permanent step — snap off the matching cable guard
 
@@ -121,7 +121,7 @@ without force; if it does not, lift it and move the cable before trying again.
 
 Install all six screws and tighten them until snug. Do not overtighten into the old plastic.
 
-Turn the controller over, wake Pulsar with Sync and enjoy your gaming.
+Turn the controller over and wake Pulsar with Sync.
 
 ## Next
 

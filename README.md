@@ -6,7 +6,7 @@
 
 ![Dreamcast controller with the Pulsar adapter's VMU LCD showing the rotating pulsar](docs/images/pulsar/edited/controller-front-lcd.jpg)
 
-Use your Dreamcast controller wirelessly with any Bluetooth device. Pulsar speaks the Dreamcast's Maple Bus protocol natively and presents itself as a standard Xbox One S BLE gamepad — just plug in, pair, and play.
+Use your Dreamcast controller wirelessly with any Bluetooth device. Pulsar speaks the Dreamcast's Maple Bus protocol natively and presents itself as a standard Xbox One S BLE gamepad — plug in, pair, and play.
 
 ### ⚡ [**Buy Pulsar — Dreamcast wireless controller adapter**](https://pulsar.alwaysagog.com/buy)
 
@@ -27,6 +27,7 @@ yourself? [Start here](docs/build/xiao.md); everything you need is in this repo.
 - Guide/Xbox button via a trigger + Start chord (opens the Steam overlay, Game Bar, etc.)
 - Works with any BLE HID host (PC, iOS, Android, Switch, Dreamcast via iBlueControlMod)
 - Two switchable identities for broad host compatibility: **Xbox** (default), or a plain **generic BLE HID gamepad** (labeled "Dreamcast" — neutral identity, not controller emulation)
+- Rumble on Pulsar v1: connect a 3 V coin vibration motor to the carrier's rumble connector
 - VMU LCD display: profile splash, rotating pulsar with battery indicator, mode splashes
 - Host integration service: a program on the host can draw on the VMU LCD and read and write the docked VMU's saves over BLE — an open, documented protocol ([spec](docs/host_integration.md))
 - 60Hz controller polling with continuous BLE reporting
@@ -46,6 +47,8 @@ yourself? [Start here](docs/build/xiao.md); everything you need is in this repo.
 - macOS — browser + Steam (as Xbox gamepad)
 - Windows — Steam (as Xbox gamepad)
 - Linux — xpadneo (as Xbox gamepad)
+- Batocera (as Xbox gamepad)
+- Nintendo Switch 2, docked, through an 8BitDo USB Wireless Adapter 2 (as Xbox gamepad)
 - Dreamcast (via [iBlueControlMod](https://handheldlegend.com/products/dreamcast-ibluecontrolmod-bluetooth-mod) adapter)
 
 **Should work (untested):**
@@ -60,18 +63,19 @@ how you flash them.
 | Board | | Status light | Battery | Rumble | Flashing |
 |---|---|---|---|---|---|
 | **XIAO** | Hand-wired DIY build — the one this guide walks through | Onboard RGB | Voltage estimate | — | USB (UF2) |
-| **Pulsar v1** | Designed carrier with a XIAO mounted on it | 5-LED bar (status + battery) | IP5306 gauge, 4 levels | Yes | Wireless (OTA) |
+| **Pulsar v1** | Designed carrier with a XIAO mounted on it | 5-LED bar (status + battery) | IP5306 gauge, 4 levels | Via the rumble connector | Wireless (OTA) |
 | **DK** | nRF52840-DK, bench only | Kit LEDs | — | — | Debug probe |
 
 Pulsar v1 runs the same XIAO module as the DIY build, so the two share their silicon — the
-carrier adds integrated power management, the LED bar, and a rumble motor around it. Its
+carrier adds integrated power management and the LED bar around it, plus a connection
+for a rumble motor. Its
 fabrication files are not published, but the design is described in the
 [bill of materials](docs/bill_of_materials.md) and all three boards' pin assignments are in
 [pin mapping](docs/pin_mapping.md).
 
 ## Three paths — pick yours
 
-Each board has its own guide, written to be followed start to finish.
+Each board has its own guide. Follow it start to finish.
 
 | | Guide | For |
 |---|---|---|
@@ -85,7 +89,7 @@ Pulsar v1 owners have a dedicated [owner's manual](docs/pulsar_v1_manual.md).
 ## Build Your Own
 
 A summary of the **XIAO** build. The step-by-step version — cable identification, the 5 V
-diode-OR, pre-power checks and first-boot behaviour — is in
+diode-OR, pre-power checks and first-boot behavior — is in
 **[docs/build/xiao.md](docs/build/xiao.md)**.
 
 ### What You Need
@@ -108,12 +112,12 @@ Connect SDCKA and SDCKB from the controller cable to the XIAO with 10kΩ pull-up
 SDCKA (red) goes to **D5** and SDCKB (white) goes to **D1**. These are the XIAO's D-pin labels
 from [Seeed's pinout](https://wiki.seeedstudio.com/XIAO_BLE/), not the numbers printed on the back of the board.
 
-> **Meter your cable before you solder.** The colour-to-pin table is the canonical Maple
+> **Meter your cable before you solder.** The color-to-pin table is the canonical Maple
 > pinout, not a promise about the cable in your hand — third-party and later-revision
 > controllers differ, and getting it wrong puts 5 V on a data line. The
 > [build guide](docs/build/xiao.md#2-identify-the-cable-conductors) walks through checking
-> it with a multimeter, and explains why the diode OR is there and which way round the
-> diodes go.
+> it with a multimeter, and explains why the diode OR is there and how to orient the
+> diodes.
 
 ### Flash
 
@@ -121,7 +125,7 @@ Pre-built firmware is available on the [Releases](https://github.com/alwaysEpic/
 
 **UF2 (recommended — no debug probe needed):**
 
-The XIAO ships with a UF2 bootloader that includes the Nordic SoftDevice. Just double-tap the reset button — the board mounts as a USB drive (`XIAO-BOOT`) — then copy the `.uf2` file:
+The XIAO ships with a UF2 bootloader that includes the Nordic SoftDevice. Double-tap the reset button — the board mounts as a USB drive (`XIAO-BOOT`) — then copy the `.uf2` file:
 
 ```bash
 cp pulsar-dreamcast-ble-xiao.uf2 /Volumes/XIAO-BOOT/
@@ -136,16 +140,16 @@ If you need RTT debug logging, flash via SWD instead. The SoftDevice must be fla
 ### Pair and Play
 
 1. Power on the adapter — it starts advertising immediately
-2. On your host device, scan for **"Xbox Wireless Controller"**
-3. Pair and you're done — bonding is saved automatically
+2. On the host, scan for **"Xbox Wireless Controller"**
+3. Pair the adapter — bonding is saved automatically
 
 **Sync button:**
 - Short press → wake / request reconnect
-- Hold 2s → pairing mode (keeps the current bond until a new host pairs)
+- Hold about 3s → pairing mode (keeps the current bond until a new host pairs)
 - Hold 3.5s **while holding the controller's Start** → firmware update (OTA) mode
 - Tap, tap, then hold 3.5s → the same update mode, no controller needed
 - **Tap once, then hold 3.5s → browser configuration mode ([remap your buttons](docs/users_guide.md#remapping-buttons-from-your-browser))**
-- Hold 7s → sleep (`BYE` splash, then powers off)
+- Hold about 10s → sleep (`BYE` splash, then powers off)
 - Triple-press → switch profile (Xbox ⇄ Dreamcast identity)
 
 **Guide / Xbox button:** pull both triggers and hold Start (~⅓ second) to send the Guide button — opens the Steam overlay / Big Picture, the Xbox Game Bar, etc. Works on both profiles.
@@ -261,7 +265,7 @@ Pre-built firmware is available on the [Releases](https://github.com/alwaysEpic/
 Pulsar v1 units update over the air from
 [pulsar.alwaysagog.com/update](https://pulsar.alwaysagog.com/update); the packages are signed
 and the device refuses anything else. There are no other download locations. If a copy of this
-repo somewhere else offers a `.zip` or a Windows program, it isn't ours — see the note at the top.
+repo somewhere else offers a `.zip` or a Windows program, it is not from this project — see the note at the top.
 
 ## Contributing
 

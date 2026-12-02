@@ -541,7 +541,7 @@ so a failure on a debug build tells you nothing.
 | Field | Value |
 |-------|-------|
 | **Steps** | 1. Pair DUT with iOS device. 2. Open a MFi/Game Controller-compatible game. 3. Test inputs. |
-| **Expected** | iOS recognizes as game controller. Inputs functional. Note: iOS may require specific HID report format compliance. |
+| **Expected** | iOS recognizes as game controller. Inputs functional. iOS may require specific HID report format compliance. |
 | **Pass/Fail** | Pairing succeeds, inputs register in at least one game. |
 | **Equipment** | DUT, Dreamcast controller, iPhone or iPad |
 
@@ -797,8 +797,8 @@ Blind spots — what these gates do *not* catch. Worth keeping in mind when a te
 
 **Cross-cutting (all of REG-01..03):**
 - *Whole-system, not firmware-isolated.* REG-02/03 measure firmware + bench + controller + host together. Only the sampling **read-min** is firmware-isolated; **tries** is also worsened by a bad bus or a busy/slow BLE link. So a green run needs a healthy bench to mean anything, and a red run does not by itself convict the firmware. The triage rule (encoded in REG-02's output): *read-min clean + tries high ⇒ suspect the bus/controller, not firmware.*
-- *No soak / no stochastic coverage.* Every gate is a short window with a median. The original SoftDevice-assert class (a ~1/min stochastic fault, load-dependent) would pass all of these green. Rare/intermittent regressions need a long soak ritual we don't have.
-- *We gate an instrumented build but ship an uninstrumented one.* REG-02 runs `rtt,poll-timing` on a DK; releases are `board-xiao`, no rtt. Different feature set ⇒ different codegen. REG-01 covers the shipped loop statically, but the dynamic tries/period numbers are never measured on the actual shipped binary.
+- *No soak / no stochastic coverage.* Every gate is a short window with a median. The original SoftDevice-assert class (a ~1/min stochastic fault, load-dependent) would pass all of these green. Rare/intermittent regressions need a long soak test, which does not exist.
+- *The gate runs an instrumented build, but releases ship an uninstrumented one.* REG-02 runs `rtt,poll-timing` on a DK; releases are `board-xiao`, no rtt. Different feature set ⇒ different codegen. REG-01 covers the shipped loop statically, but the dynamic tries/period numbers are never measured on the actual shipped binary.
 
 **REG-01 (static timing invariants):**
 - *Presence ≠ wired-in.* It confirms the `write_packet_dma` symbol exists, not that the poll path actually calls it. Reverting `host.rs` to bit-banged `write_packet` while leaving `write_packet_dma` compiled-but-unused would pass. (Improvement: assert the bit-bang `write_packet` is not reachable from `get_condition`.)
@@ -815,7 +815,7 @@ Blind spots — what these gates do *not* catch. Worth keeping in mind when a te
 
 **REG-03 (rotation acceptance):**
 - *Subjective and not reproducible* — depends on the human rotating steadily; skip counts vary with technique.
-- *Host-coupled* — a stale pairing (~30ms interval) tanks it regardless of firmware; the fresh-pair precondition can't be enforced by the script.
+- *Host-coupled* — a stale pairing (~30ms interval) fails it regardless of firmware; the fresh-pair precondition can't be enforced by the script.
 - *macOS-specific* — the HID-coalescing interpretation and the acceptance numbers don't transfer to Linux/Windows hosts.
 - *Report, not a gate* — no automated pass/fail; a human judges "single digits."
 - *Feature-aware seq check:* on a build without the `seq-counter` feature (byte 15 constant), the seq-counter check reports the feature as absent and skips, rather than falsely reporting "NO transit loss."
@@ -844,8 +844,8 @@ Cases for hardware only some boards carry. Each is marked with the board it appl
 
 | Field | Value |
 |-------|-------|
-| **Steps** | 1. Power on with a charged cell. 2. Note how many of LEDs 1-4 are lit and in what colour. 3. Discharge or substitute a lower cell to cross a gauge boundary. 4. Observe. |
-| **Expected** | LEDs 1-4 light in dim magenta, one per 25% gauge level, distinct from LED 0's status colour. The count steps 4 -> 3 -> 2 -> 1 as the gauge crosses boundaries; it does not slide continuously. |
+| **Steps** | 1. Power on with a charged cell. 2. Note how many of LEDs 1-4 are lit and in what color. 3. Discharge or substitute a lower cell to cross a gauge boundary. 4. Observe. |
+| **Expected** | LEDs 1-4 light in dim magenta, one per 25% gauge level, distinct from LED 0's status color. The count steps 4 -> 3 -> 2 -> 1 as the gauge crosses boundaries; it does not slide continuously. |
 | **Pass/Fail** | Correct LED count for the level, magenta, and clearly distinguishable from the status LED at operating brightness. |
 | **Equipment** | Pulsar v1 DUT, charged and partly discharged LiPo cells, multimeter |
 
@@ -885,14 +885,14 @@ Cases for hardware only some boards carry. Each is marked with the board it appl
 | **Pass/Fail** | No latched rumble across a disconnect/reconnect cycle. |
 | **Equipment** | Pulsar v1 DUT, host device |
 
-### HW-07: Rumble Commands Ignored Harmlessly (XIAO / DK)
+### HW-07: Rumble With No Motor Ignored Harmlessly (all boards)
 
 | Field | Value |
 |-------|-------|
-| **Steps** | 1. Pair in Xbox profile. 2. Trigger rumble from the host. 3. Continue playing for 30 seconds. |
+| **Steps** | 1. With no motor fitted (on Pulsar v1, nothing on CN3), pair in Xbox profile. 2. Trigger rumble from the host. 3. Continue playing for 30 seconds. |
 | **Expected** | Nothing happens physically; input continues normally with no stalls, disconnects, or dropped reports. |
 | **Pass/Fail** | Rumble commands are accepted and discarded without side effects. |
-| **Equipment** | XIAO or DK DUT, host capable of sending rumble |
+| **Equipment** | Any DUT, host capable of sending rumble |
 
 ### HW-08: OTA Update Gesture and Refusal (Pulsar v1)
 

@@ -127,14 +127,14 @@ cargo build --release --no-default-features --features board-pulsarv1
 cargo build --release --no-default-features --features board-pulsarv1,rtt
 ```
 
-**Putting a unit into update mode:** hold sync past 3.5s with the controller's **Start** held.
+**Putting a unit into update mode:** hold the sync button past 3.5 s with the controller's **Start** held.
 Three fast flashes confirm, and it reboots advertising as `PulsarDFU`. It refuses on a low
 battery unless charging (`CHRG` on the VMU). The gesture does not clear your pairing.
 
 > **No button or pin-reset entry on this board, and no UF2 volume.** `sdk_config.h` sets both
 > `NRF_BL_DFU_ENTER_METHOD_BUTTON` and `NRF_BL_DFU_ENTER_METHOD_PINRESET` to `0`; entry is
 > GPREGRET `0xB1` only, written by the firmware gesture. Double-tapping reset does nothing and
-> no `XIAO-BOOT` drive appears — that is the design, not a fault. Practically: the gesture
+> no `XIAO-BOOT` drive appears — that is the design, not a fault. The gesture
 > needs a controller attached (it checks Start), and an absent or invalid application
 > auto-enters DFU at power-on, so a failed update recovers itself rather than bricking.
 

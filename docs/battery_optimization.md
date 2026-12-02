@@ -40,7 +40,7 @@ the ~5-8 µA System Off datasheet figure, which implies far longer than any test
 Overnight testing cannot distinguish a µA-class sleep current from self-discharge, so
 treat standby as a lower bound on a correctly-configured board, not a verified result.
 
-Note: The LiPo discharge curve is nonlinear. The battery spends a long time in the 3.7-3.9V plateau then drops quickly below 3.5V. Actual runtime may vary with controller usage intensity.
+The LiPo discharge curve is nonlinear. The battery spends a long time in the 3.7-3.9V plateau then drops quickly below 3.5V. Actual runtime may vary with controller usage intensity.
 
 ---
 
@@ -78,7 +78,7 @@ Realistic accuracy is +/-10-15% in the flat middle region (3.7-3.9V), better at 
 
 ### 1. Boost Gating on BLE Connection (saves ~45 mA idle)
 
-The 5V boost converter + Dreamcast controller draws ~45 mA and serves no purpose when there's no BLE host connected. The boot flow now:
+The 5V boost converter + Dreamcast controller draws ~45 mA and serves no purpose when no BLE host is connected. The boot flow now:
 
 1. Boot → BLE advertise (boost OFF, no controller polling)
 2. BLE connects → enable boost → detect controller → start polling
@@ -87,7 +87,7 @@ The 5V boost converter + Dreamcast controller draws ~45 mA and serves no purpose
 
 ### 2. QSPI Flash Deep Power Down (saves ~2-5 mA in all states)
 
-The XIAO's P25Q16H QSPI flash draws several mA in standby. We don't use it. At startup, a GPIO bit-bang SPI sequence sends the DPD command (0xB9), then disconnects the QSPI pins. CS (P0.25) stays driven HIGH to prevent accidental wake from bus noise.
+The XIAO's P25Q16H QSPI flash draws several mA in standby. The firmware does not use it. At startup, a GPIO bit-bang SPI sequence sends the DPD command (0xB9), then disconnects the QSPI pins. CS (P0.25) stays driven HIGH to prevent accidental wake from bus noise.
 
 This was the root cause of unexpectedly high System Off current (milliamps instead of microamps).
 
@@ -107,24 +107,29 @@ During BLE advertising (boost off), Maple Bus pins are also disconnected via `Ma
 
 ### 6. USB VBUS Detection
 
-When USB power is present, the controller runs directly from USB 5V via Schottky diode OR circuit (2x 1N5817). The boost converter stays off and the battery charges at 100mA with nothing drawing from it. Tethered play is effectively free.
+When USB power is present, the controller runs directly from USB 5V via Schottky diode OR circuit (2x 1N5817). The boost converter stays off and the battery charges at 100mA with nothing drawing from it. Tethered play draws nothing from the battery.
 
-### 7. Tiered Advertising
+### 7. Bounded Advertising
 
 | Phase | Interval | Duration | Purpose |
 |-------|----------|----------|---------|
-| Fast reconnect | 20 ms | 5 seconds | Instant reconnect to bonded host |
-| Slow reconnect | 500 ms | 55 seconds | Low-power reconnect window |
+| Reconnect burst | 20 ms | 10 seconds | Reconnect to the bonded host after power-on or a sync-button press |
+| Quiet | — | until 60 seconds have passed | No advertising, so a sleeping host is not woken; a press starts another burst |
+| Lost link | 20 ms | 3 minutes | Bursts repeat after a link that was lost rather than closed by the host |
 | Sync mode | 20 ms | 60 seconds | Active pairing (user-initiated) |
-| Timeout | — | — | System Off after all phases expire |
+| Timeout | — | — | System Off after the phase's deadline |
+
+After the host disconnects on purpose there is no burst at all: the adapter stays quiet until a
+press, and sleeps at 60 seconds. Searching for a lost link costs more than sleeping, which is why
+it is bounded at 3 minutes.
 
 ### 8. Controller Detection Timeout
 
-If BLE connects but no controller is found within 60 seconds, the device enters System Off. This prevents the overnight drain scenario where a host auto-reconnects via BLE with no controller plugged in, leaving the boost converter running indefinitely.
+If BLE connects but no controller is found within 60 seconds, the adapter enters System Off. This prevents the overnight drain scenario where a host auto-reconnects via BLE with no controller plugged in, leaving the boost converter running indefinitely.
 
 ### 9. Inactivity Sleep
 
-After 10 minutes with no BLE connection (controller disconnected, host gone), the device enters System Off. Wake via sync button press (GPIO SENSE).
+After 10 minutes with no controller input, the adapter enters System Off. Wake via sync button press (GPIO SENSE).
 
 ### 10. RTT Feature Gate (saves flash size + minor power)
 
@@ -153,7 +158,7 @@ Two 1N5817 Schottky diodes in an OR configuration route either USB VBUS or boost
 | **This project** | **500 mAh** | **~7-8 hr** | **~60 mA** |
 | **This project** | **1000 mAh** | **~14-16 hr** | **~60 mA** |
 
-Our draw is dominated by the 5V boost converter + Dreamcast controller (~45 mA). The nRF52840 + BLE radio is only ~15 mA of the total.
+The draw is dominated by the 5V boost converter + Dreamcast controller (~45 mA). The nRF52840 + BLE radio is only ~15 mA of the total.
 
 ---
 
