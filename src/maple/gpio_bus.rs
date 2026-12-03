@@ -810,8 +810,19 @@ impl MapleBus {
                 // a non-word-aligned address, which costs +1 fetch cycle per
                 // iteration on Cortex-M4 (-12.6% sample rate, doubled read
                 // retries — debug log 2026-06-11). Registers are pinned so
-                // the encoding is byte-identical (14 bytes) in every build,
-                // and `.p2align 2` pins the branch target word-aligned.
+                // the encoding is byte-identical (14 bytes) in every build.
+                //
+                // Word alignment is not enough. The 14-byte loop costs 11
+                // cycles per sample, not 8, when it starts on a 16-byte flash
+                // line (measured on v282), and since `.maple_text` was retired
+                // the link order alone chose that phase: the hosted runner drew
+                // 0x38df0 for v0.7.0 while the same source passed locally. So
+                // the preamble places the loop itself: `.p2align 5` plus 28
+                // bytes puts it at 0x1c mod 32, the phase of every
+                // Control-healthy build, whatever the linker does around it.
+                // The `b` skips the padding, so the gap between the start edge
+                // and the first sample is one taken branch in every build
+                // rather than however many nops the alignment needed.
                 compiler_fence(Ordering::SeqCst);
                 // SAFETY: the asm only reads P0 IN through r12 and writes words
                 // into the `SAMPLE_BUFFER` region addressed by r2, bounded by
@@ -819,12 +830,18 @@ impl MapleBus {
                 // exclusive above and touches no other memory. All registers it
                 // clobbers are declared in the operand list, and it neither
                 // calls nor branches outside its own loop label. Do not edit the
-                // body: the exact 5-instruction encoding and the `.p2align 2`
-                // branch target are load-bearing (see the comment above and
-                // scripts/check_timing_invariants.sh).
+                // body or the preamble: the exact 5-instruction encoding and
+                // the loop's 0x1c mod 32 placement are load-bearing (see the
+                // comment above and scripts/check_timing_invariants.sh). The
+                // preamble is a forward branch to the loop's own label over
+                // nops that are never executed.
                 unsafe {
                     core::arch::asm!(
-                        ".p2align 2",
+                        "b 2f",
+                        ".p2align 5",
+                        ".rept 7",
+                        "nop.w",
+                        ".endr",
                         "2:",
                         "ldr.w r0, [r12]",      // sample P0 IN
                         "str r0, [r2, r1]",

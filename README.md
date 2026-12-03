@@ -258,7 +258,7 @@ Pre-built firmware is available on the [Releases](https://github.com/alwaysEpic/
 
 - **`pulsar-dreamcast-ble-xiao.uf2`** — XIAO firmware, drag-and-drop via UF2 bootloader
 - **`pulsar-dreamcast-ble-xiao.hex`** — XIAO firmware, for flashing via J-Link/SWD
-- **`pulsar-dreamcast-ble-dk.hex`** — DK firmware, for flashing via J-Link
+- **`pulsar-dreamcast-ble-dk.hex`** — DK firmware, for flashing via J-Link (v0.7.0 has none; build it from source)
 
 3D scan archives are also attached to releases.
 

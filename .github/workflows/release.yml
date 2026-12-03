@@ -37,6 +37,16 @@ jobs:
       - name: Build release
         run: cargo build --release --no-default-features --features ${{ matrix.features }}
 
+      # A release asset is checked like any other build. The v0.7.0 DK hex was
+      # attached with its sampling loop on a 16-byte flash line because this
+      # workflow built without the check ci.yml runs.
+      - name: Timing invariants
+        run: |
+          case "${{ matrix.features }}" in *board-dk*) mode=cpu ;; *) mode=spim ;; esac
+          ./scripts/check_timing_invariants.sh \
+            target/thumbv7em-none-eabihf/release/pulsar-dreamcast-ble \
+            "${{ matrix.features }}" "$mode"
+
       - name: Convert ELF to HEX
         run: |
           rust-objcopy -O ihex \

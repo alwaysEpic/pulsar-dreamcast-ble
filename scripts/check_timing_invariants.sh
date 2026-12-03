@@ -17,8 +17,8 @@
 #     itself inlines away under LTO, so we key off the builder it calls. The
 #     controller command TX is intentionally bit-bang at this revision.)
 #
-#  3. In `cpu` mode the loop must not start on a 16-byte flash line (check 1a),
-#     and optionally (`cpu:<addr>`) must sit at an exact expected address.
+#  3. In `cpu` mode the loop must sit at 0x1c mod 32, off the 16-byte flash
+#     line (check 1a), and optionally (`cpu:<addr>`) must sit at an exact expected address.
 #     The loop's cycle count is the sample rate the decode thresholds are
 #     calibrated to, and it depends on where the 14-byte loop falls against the
 #     flash's 16-byte fetch lines: every Control-healthy build since v242 has it
@@ -28,10 +28,13 @@
 #     memory.x USED to pin the Maple code in .maple_text so the address was a
 #     property of the source rather than of the link; a later revision removed
 #     that pad, because production no longer compiles a sampler at all. The DK
-#     still does, so the phase check carries that protection now — it encodes
-#     the measured cause instead of one proven address, which an exact hold
-#     over-constrains (six of the eight phases are fine). No call site uses
-#     `cpu:<addr>` today; it stays for pinning a specific build under test.
+#     still does, and for a while its phase was whatever the link drew: the
+#     hosted runner put the v0.7.0 loop at 0x38df0 while the same source passed
+#     locally. The loop's asm preamble in gpio_bus.rs now places it at 0x1c mod
+#     32 itself, so the phase is a property of the source again, and check 1a
+#     holds it there — a loop at any other phase means the preamble was edited
+#     or dropped. No call site uses `cpu:<addr>` today; it stays for pinning a
+#     specific build under test.
 #
 #  4. The carrier and the XIAO read every Maple reply on
 #     the SPIM/EasyDMA capture, and the DK alone keeps the CPU sampler. For
@@ -131,7 +134,7 @@ else
         exit 1
     fi
 
-    # --- Check 1a: the loop must not start on a 16-byte flash line ----------
+    # --- Check 1a: the loop sits at 0x1c mod 32, off the 16-byte flash line --
     # The measured cause, not a proven address: the 14-byte loop straddles a
     # 16-byte fetch line, and v282 clocked 11.00 cycles per sample at the two
     # 16-byte-aligned phases against 8.00 at the other six. Every Control
@@ -141,16 +144,19 @@ else
     # This replaces what memory.x's .maple_text pad used to guarantee. The pad
     # was removed because production no longer compiles a
     # sampler at all — but the DK still does, and deleting the section would
-    # otherwise have left its loop wherever the link happened to put it. An
-    # exact address hold would over-constrain (six of eight phases are fine);
-    # this encodes the physics instead.
-    if [ $((0x$ADDR % 16)) -eq 0 ]; then
-        echo "FAIL [$LABEL]: sampling loop at 0x$ADDR starts on a 16-byte flash line."
-        echo "      The 14-byte loop then straddles two fetch lines and costs +1 cycle per"
-        echo "      iteration — 11.00 cycles/sample against 8.00 (v282), which is the"
-        echo "      placement failure the guard exists for. Six of the eight 4-byte phases are"
-        echo "      fine; this build drew one of the two that are not. Shift the code ahead"
-        echo "      of it, or pad, and re-check."
+    # otherwise have left its loop wherever the link happened to put it — as
+    # it did, until the loop's own preamble (`.p2align 5` plus 28 bytes, in
+    # gpio_bus.rs) took the placement back. The phase is held exactly because
+    # the source now fixes it: six of the eight phases would sample at the
+    # right rate, but only this one is what the preamble produces.
+    if [ $((0x$ADDR % 32)) -ne $((0x1c)) ]; then
+        printf 'FAIL [%s]: sampling loop at 0x%s is at 0x%x mod 32, not 0x1c.\n' \
+            "$LABEL" "$ADDR" "$((0x$ADDR % 32))"
+        echo "      The asm preamble in wait_and_sample (gpio_bus.rs) places the loop at"
+        echo "      0x1c mod 32, the phase of every Control-healthy build. On a 16-byte"
+        echo "      flash line the 14-byte loop straddles two fetch lines and costs 11.00"
+        echo "      cycles/sample against 8.00 (v282). The preamble was changed or"
+        echo "      removed; restore it."
         exit 1
     fi
 

@@ -129,10 +129,10 @@ build_and_check() {
 # checked in `cpu` mode.
 #
 # The DK did NOT inherit that argument. It still compiles the sampler, and
-# removing the pad removed its placement control too — so `cpu` mode now
-# rejects a 16-byte-aligned loop outright (check 1a), which is the measured
-# cause rather than one proven address. That is what carries the placement guard's
-# protection on the one board that still needs it.
+# removing the pad removed its placement control too. The loop's asm preamble
+# in gpio_bus.rs now places it at 0x1c mod 32 whatever the link order, and
+# `cpu` mode holds it there (check 1a). That is what carries the placement
+# guard's protection on the one board that still needs it.
 #
 # NOT YET RETIRED BY PROOF. The pad and the hold came out together, so this
 # build's placement differs by construction — but the pin is retired when a
